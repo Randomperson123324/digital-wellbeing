@@ -179,8 +179,10 @@ export default function App() {
 
   const online = data.mode === 'online';
   const quest = useMemo(() => recommendQuest(data.interests, 15), [data.interests]);
-  const overGoal = data.usage > data.goal;
-  const usagePercent = Math.min(data.usage / Math.max(data.goal, 1), 1);
+  // Online never shows the sample minutes: until the player logs real time, today is 0 and labelled 'not logged'.
+  const usageNow = online && data.usageIsSample ? 0 : data.usage;
+  const overGoal = usageNow > data.goal;
+  const usagePercent = Math.min(usageNow / Math.max(data.goal, 1), 1);
   // Online: the server adds 10 XP only for a real team. Demo: the sample team counts too.
   const squadBonus = online ? (data.squadName ? 10 : 0) : data.squadName || sampleSquad ? 10 : 0;
   const squadBonusLabel = data.squadName ? 'โบนัสทีม' : 'โบนัสทีมสมมติ';
@@ -455,7 +457,7 @@ export default function App() {
           <View style={styles.noteBand}><Feather name="sun" size={19} color={theme.color.ink} /><View style={styles.flexOne}><Text style={styles.fieldLabel}>3. ทำภารกิจ รับ XP</Text><Text style={styles.noteBandText}>ภารกิจคือเรื่องสั้น ๆ ที่ทำนอกจอ ทำเสร็จได้แต้ม XP ทำคนเดียวหรือกับเพื่อนก็ได้</Text></View></View>
           <Button label={data.interests.length ? 'กลับไปใช้แอป' : 'เริ่มเลย'} icon="arrow-right" onPress={data.interests.length ? skipTutorial : startOnline} />
           {!data.interests.length && <Button label="ลองโหมดตัวอย่าง" icon="smartphone" variant="secondary" onPress={() => chooseDemoMode()} />}
-          <Text style={styles.demoNote}>แอปนี้ยังดูเวลาเล่นมือถือให้เองไม่ได้ และยังต่อทีมกับเครื่องอื่นให้เองไม่ได้</Text>
+          <Text style={styles.demoNote}>แอปนี้ยังดูเวลาเล่นมือถือให้เองไม่ได้ ต้องกรอกเอง</Text>
         </ScrollView>
       ) : screen === 'connect' ? (
         <ScrollView contentContainerStyle={styles.onboardingWrap}>
@@ -493,7 +495,7 @@ export default function App() {
           </View>
           <FieldError message={errors.interests} />
           <Button label="ดูภารกิจของฉัน" icon="arrow-right" onPress={saveInterests} />
-          <Text style={styles.demoNote}>ตอนเริ่ม เวลาเล่นจะเป็นตัวเลขสมมติ แอปยังไม่ได้ต่อกับข้อมูลในมือถือคุณ</Text>
+          <Text style={styles.demoNote}>{online ? 'กรอกเวลาเล่นเองได้ที่หน้าวันนี้' : 'ตอนเริ่ม เวลาเล่นจะเป็นตัวเลขสมมติ แอปยังไม่ได้ต่อกับข้อมูลในมือถือคุณ'}</Text>
         </ScrollView>
       ) : screen === 'usage' ? (
         <ScrollView contentContainerStyle={styles.screenContent} keyboardShouldPersistTaps="handled">
@@ -552,18 +554,26 @@ export default function App() {
                   <Text style={styles.screenTitle}>วันนี้พักจอกัน</Text>
                   <Text style={styles.body}>ดูว่าเล่นไปกี่นาที แล้วพักด้วยภารกิจสั้น ๆ</Text>
                 </View>
+                {!online && (
+                  // Demo says so where people look first, with a one-tap way to go online.
+                  <View style={styles.noteBand}>
+                    <Feather name="smartphone" size={17} color={theme.color.ink} />
+                    <Text style={styles.noteBandText}>ตอนนี้ใช้โหมดตัวอย่าง</Text>
+                    <Button label="ใช้ออนไลน์" icon="wifi" variant="secondary" onPress={switchToOnline} />
+                  </View>
+                )}
 
                 <View style={styles.usagePanel}>
-                  <View style={styles.squadPanelTop}><Text style={[styles.cardLabel, styles.flexShrink]}>วันนี้เล่น{data.appName}ไป</Text><View style={styles.samplePill}><Text style={styles.sampleText}>{data.usageIsSample ? 'ตัวเลขสมมติ' : 'คุณกรอกเอง'}</Text></View></View>
+                  <View style={styles.squadPanelTop}><Text style={[styles.cardLabel, styles.flexShrink]}>วันนี้เล่น{data.appName}ไป</Text><View style={styles.samplePill}><Text style={styles.sampleText}>{data.usageIsSample ? (online ? 'ยังไม่ได้กรอก' : 'ตัวเลขสมมติ') : 'คุณกรอกเอง'}</Text></View></View>
                   <View style={styles.usageTop}>
-                    <View><Text style={styles.usageFigure}>{data.usage}<Text style={styles.usageUnit}> นาที</Text></Text></View>
+                    <View><Text style={styles.usageFigure}>{usageNow}<Text style={styles.usageUnit}> นาที</Text></Text></View>
                     <View style={[styles.statusPill, overGoal ? styles.statusOver : styles.statusOk]}>
                       <Text style={[styles.statusText, overGoal ? styles.statusOverText : styles.statusOkText]}>{overGoal ? 'เล่นเกินแล้ว' : 'ยังไม่เกิน'}</Text>
                     </View>
                   </View>
                   <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.max(usagePercent * 100, 3)}%`, backgroundColor: overGoal ? theme.color.accent : theme.color.accentAlt }]} /></View>
                   <Text style={styles.goalLine}>ตั้งไว้ไม่เกิน {data.goal} นาที</Text>
-                  <Button label="แก้เวลา" icon="edit-2" variant="secondary" onPress={() => { setErrors({}); setMinutesInput(String(data.usage)); setGoalInput(String(data.goal)); setScreen('usage'); }} />
+                  <Button label="แก้เวลา" icon="edit-2" variant="secondary" onPress={() => { setErrors({}); setMinutesInput(String(usageNow)); setGoalInput(String(data.goal)); setScreen('usage'); }} />
                 </View>
 
                 <View style={styles.sectionHeader}><Text style={[styles.sectionTitle, styles.flexShrink]}>{overGoal ? 'ถึงเวลาพักแล้ว' : 'ภารกิจสำหรับคุณ'}</Text><Text style={styles.interestTag}>{interestLabels[quest.interest]}</Text></View>
