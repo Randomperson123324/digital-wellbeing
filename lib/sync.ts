@@ -45,6 +45,9 @@ export type SyncErrorCode =
   | 'quest_not_found'
   | 'invalid_date'
   | 'daily_limit'
+  | 'too_early' // quest time has not passed
+  | 'no_session' // quest was never started
+  | 'locked_item' // look or badge not unlocked yet
   | 'unknown';
 
 export class SyncError extends Error {
@@ -70,6 +73,9 @@ const SERVER_CODES: SyncErrorCode[] = [
   'quest_not_found',
   'invalid_date',
   'daily_limit',
+  'too_early',
+  'no_session',
+  'locked_item',
 ];
 
 const NETWORK_HINTS = ['Failed to fetch', 'Network request failed', 'fetch failed', 'NetworkError', 'Load failed'];
@@ -315,11 +321,16 @@ export async function savePlan(trigger: string, planQuestId: string): Promise<vo
   await run(db.from('profiles').update({ scroll_trigger: trigger, plan_quest_id: planQuestId }).eq('id', userId));
 }
 
-/** Marks the caller as doing this quest now, for the quest's duration. Throws SyncError. */
-export async function startQuestSession(questId: string): Promise<void> {
+/**
+ * Starts the quest timer on the server (and shows the caller as doing it). Resolves with the finish time
+ * and the server clock, so the phone can correct its own. Throws SyncError.
+ */
+export async function startQuestSession(questId: string): Promise<{ endsAt: string; serverNow: string }> {
   const db = client();
   await requireUserId();
-  await run(db.rpc('start_quest_session', { quest_id: questId }));
+  const row = firstRow<{ ends_at: string; server_now: string }>(await run(db.rpc('start_quest_session', { quest_id: questId })));
+  if (!row) throw new SyncError('unknown', 'no session returned');
+  return { endsAt: row.ends_at, serverNow: row.server_now };
 }
 
 export async function stopQuestSession(): Promise<void> {
@@ -335,4 +346,42 @@ export async function getSquadNow(): Promise<SquadNow[]> {
   const data = await run(db.rpc('get_squad_now'));
   const rows = (data ?? []) as { quest_id: string; friend_count: number; latest_started: string }[];
   return rows.map((row) => ({ questId: row.quest_id, friendCount: row.friend_count, latestStarted: row.latest_started }));
+}
+
+// Levels, badges and looks (database side: supabase/rewards-and-timer.sql).
+
+export type RemoteProgress = {
+  xp: number;
+  level: number;
+  badges: string[];
+  name: string;
+  look: { icon: string; color: string; frame: string };
+  shownBadges: string[];
+};
+export type RemoteMember = { name: string; level: number; look: { icon: string; color: string; frame: string }; shownBadges: string[]; isMe: boolean };
+
+type LookRow = { display_name: string; level: number; look_icon: string; look_color: string; look_frame: string; shown_badges: string[] | null };
+const toLook = (row: LookRow) => ({ icon: row.look_icon, color: row.look_color, frame: row.look_frame });
+
+export async function getMyProgress(): Promise<RemoteProgress> {
+  const db = client();
+  await requireUserId();
+  const row = firstRow<LookRow & { xp: number; badges: string[] | null }>(await run(db.rpc('get_my_progress')));
+  if (!row) throw new SyncError('unknown', 'no profile returned');
+  return { xp: row.xp, level: row.level, badges: row.badges ?? [], name: row.display_name, look: toLook(row), shownBadges: row.shown_badges ?? [] };
+}
+
+/** The server rejects locked items and unearned badges with `locked_item`. */
+export async function saveLook(name: string, look: { icon: string; color: string; frame: string }, shownBadges: string[]): Promise<void> {
+  const db = client();
+  await requireUserId();
+  await run(db.rpc('save_look', { new_name: name, new_icon: look.icon, new_color: look.color, new_frame: look.frame, new_badges: shownBadges }));
+}
+
+/** Cards of the caller's team, oldest member first; empty without a team. */
+export async function getSquadMembers(): Promise<RemoteMember[]> {
+  const db = client();
+  await requireUserId();
+  const rows = ((await run(db.rpc('get_squad_members'))) ?? []) as (LookRow & { is_me: boolean })[];
+  return rows.map((row) => ({ name: row.display_name, level: row.level, look: toLook(row), shownBadges: row.shown_badges ?? [], isMe: row.is_me }));
 }

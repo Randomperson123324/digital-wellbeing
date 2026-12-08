@@ -18,6 +18,7 @@ export const theme = {
     success: '#3D6A45',
     warning: '#8B4A16',
     focus: '#9E164D',
+    gold: '#F2C14E',
   },
   font: {
     body: 'Noto Sans Thai',
