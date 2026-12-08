@@ -1,0 +1,26 @@
+{
+  "expo": {
+    "name": "AETHER LINK",
+    "slug": "aether-link",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#f5efe3"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.aetherlink.app"
+    },
+    "android": {
+      "package": "com.aetherlink.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#f5efe3"
+      }
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    }
+  }
+}
