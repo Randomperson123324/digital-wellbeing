@@ -21,7 +21,7 @@ export const icons: { id: IconId; level: number; label: string; icon: FeatherNam
   { id: 'star', level: 2, label: 'ดาว', icon: 'star' },
   { id: 'music', level: 3, label: 'เพลง', icon: 'music' },
   { id: 'zap', level: 4, label: 'สายฟ้า', icon: 'zap' },
-  { id: 'award', level: 5, label: 'เหรียญ', icon: 'award' },
+  { id: 'award', level: 5, label: 'ริบบิ้น', icon: 'award' },
 ];
 
 /** Card colours: background and the text colour that reads on it. */
@@ -97,6 +97,38 @@ export type Look = { icon: IconId; color: ColorId; frame: FrameId };
 export type PlayerCard = { name: string; look: Look; shownBadges: BadgeId[] };
 export type Member = PlayerCard & { level: number; isMe: boolean };
 export const defaultCard: PlayerCard = { name: 'เพื่อน', look: { icon: 'user', color: 'paper', frame: 'none' }, shownBadges: [] };
+
+// Saved or remote values are used only when this version of the app knows them.
+export const isBadgeId = (value: unknown): value is BadgeId => badges.some((badge) => badge.id === value);
+const known = <T extends string>(list: { id: T }[], value: unknown, fallback: T): T => list.find((item) => item.id === value)?.id ?? fallback;
+const count = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
+
+export function cardFrom(value: unknown): PlayerCard {
+  const card = (value ?? {}) as { name?: unknown; look?: { icon?: unknown; color?: unknown; frame?: unknown }; shownBadges?: unknown };
+  const name = typeof card.name === 'string' ? card.name.trim().slice(0, 20) : '';
+  return {
+    name: name || defaultCard.name,
+    look: {
+      icon: known(icons, card.look?.icon, 'user'),
+      color: known(colors, card.look?.color, 'paper'),
+      frame: known(frames, card.look?.frame, 'none'),
+    },
+    shownBadges: Array.isArray(card.shownBadges) ? card.shownBadges.filter(isBadgeId).slice(0, 3) : [],
+  };
+}
+
+export function statsFrom(value: unknown): Stats {
+  const stats = (value ?? {}) as Partial<Record<keyof Stats, unknown>>;
+  return {
+    quests: count(stats.quests),
+    teamQuests: count(stats.teamQuests),
+    kinds: Array.isArray(stats.kinds) ? stats.kinds.filter((kind): kind is string => typeof kind === 'string') : [],
+    days: count(stats.days),
+    streak: count(stats.streak),
+    bestStreak: count(stats.bestStreak),
+    lastDay: typeof stats.lastDay === 'string' ? stats.lastDay : '',
+  };
+}
 
 /** The first thing still locked, for "N more XP unlocks ...". Null at the top level. */
 export function nextUnlock(xp: number): { level: number; xpNeeded: number; labels: string[] } | null {

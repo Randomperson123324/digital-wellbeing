@@ -27,9 +27,14 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { interests, interestLabels, theme, type Interest } from './theme';
 import { planOptions, quests, recommendQuest, triggerLabels, triggers, triggerWhen, type Quest, type Trigger } from './quests';
 import * as sync from './lib/sync';
+import { MemberCard, ProfileSection } from './components/Profile';
+import { addToStats, badges, cardFrom, defaultCard, earnedBadges, emptyStats, isBadgeId, levelFor, statsFrom, type BadgeId, type Member, type PlayerCard, type Stats } from './rewards';
 
 type Tab = 'today' | 'squad' | 'progress';
 type Mode = 'demo' | 'online';
+/** The quest being timed. `endsAt` is on this phone's clock; `mode` keeps a demo timer out of online mode. */
+type Running = { questId: string; endsAt: number; mode: Mode };
+type FeatherIcon = keyof typeof Feather.glyphMap;
 type StoredState = {
   /** Old installs have no mode: they load as 'demo'. */
   mode: Mode;
@@ -50,6 +55,10 @@ type StoredState = {
   /** The plan: when the scrolling usually starts (private, never on the team page) and the quest to do instead. */
   trigger: Trigger | '';
   planQuestId: string;
+  running: Running | null;
+  /** Lifetime counters for badges (demo mode; online asks the server). */
+  stats: Stats;
+  card: PlayerCard;
 };
 
 const STORE_KEY = 'aether-link-local-state-v1';
@@ -74,11 +83,20 @@ const DEFAULTS: StoredState = {
   squadMembers: 0,
   trigger: '',
   planQuestId: '',
+  running: null,
+  stats: emptyStats,
+  card: defaultCard,
 };
 
 // Saved or remote values are used only when this version of the app knows them.
 const isTrigger = (value: unknown): value is Trigger => (triggers as unknown[]).includes(value);
 const findQuest = (id: unknown) => quests.find((item) => item.id === id);
+const runningFrom = (value: unknown): Running | null => {
+  const saved = value as Running | null | undefined;
+  return saved && findQuest(saved.questId) && Number.isFinite(saved.endsAt) && (saved.mode === 'demo' || saved.mode === 'online') ? saved : null;
+};
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+const badgeNote = (ids: BadgeId[]) => ids.map((id) => `ได้เหรียญใหม่: ${badges.find((badge) => badge.id === id)!.label}`);
 const FRIENDS_REFRESH_MS = 30000;
 // Demo mode only: an example of the friends row, with no made-up head count.
 const SAMPLE_FRIEND_QUEST = 'walk';
@@ -129,7 +147,19 @@ export default function App() {
   const [selectedTrigger, setSelectedTrigger] = useState<Trigger | ''>('');
   // Where the plan screen was opened from: onboarding already asked for the trigger.
   const [planFrom, setPlanFrom] = useState<'onboarding' | 'today'>('today');
-  const [questStarted, setQuestStarted] = useState(false);
+  // Starting and finishing wait for the server online; the refs stop a double tap.
+  const [starting, setStarting] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const startingRef = useRef(false);
+  const finishingRef = useRef(false);
+  const [fromRandom, setFromRandom] = useState(false);
+  const [, setTick] = useState(0);
+  const [members, setMembers] = useState<Member[] | null>(null);
+  const [serverBadges, setServerBadges] = useState<BadgeId[] | null>(null);
+  const serverBadgesRef = useRef(serverBadges);
+  serverBadgesRef.current = serverBadges;
+  const [savingCard, setSavingCard] = useState(false);
+  const progressSeq = useRef(0);
   const [friendsNow, setFriendsNow] = useState<sync.SquadNow[]>([]);
   const [dismissedFriends, setDismissedFriends] = useState<string[]>([]);
   const [minutesInput, setMinutesInput] = useState(String(DEFAULTS.usage));
@@ -138,24 +168,22 @@ export default function App() {
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const [squadDraft, setSquadDraft] = useState('');
   const [sampleSquad, setSampleSquad] = useState(true);
-  const [activeQuest, setActiveQuest] = useState<Quest | null>(null);
+  const [viewedQuest, setViewedQuest] = useState<Quest | null>(null);
   // Shown under the field itself: Alert.alert does nothing on web.
-  const [errors, setErrors] = useState<{ interests?: string; trigger?: string; minutes?: string; goal?: string; squad?: string; join?: string; leave?: string }>({});
+  const [errors, setErrors] = useState<{ interests?: string; trigger?: string; minutes?: string; goal?: string; squad?: string; join?: string; leave?: string; quest?: string; profile?: string }>({});
   // Online mode only.
   const [connect, setConnect] = useState<{ status: 'loading' | 'error'; code?: sync.SyncErrorCode }>({ status: 'loading' });
   const [joinDraft, setJoinDraft] = useState('');
   const [squadBusy, setSquadBusy] = useState(false);
   // One short note for the page it belongs to (e.g. an online save that failed). It goes away with the page.
-  const [notice, setNotice] = useState<{ text: string; page: string } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; page: string; icon: FeatherIcon } | null>(null);
   const dataRef = useRef(data);
   dataRef.current = data;
   const currentPage = useRef('tutorial');
   const session = useRef<Promise<string> | null>(null);
   const connectAttempt = useRef(0);
-  // "Doing it now" calls run one after another, so a stop never overtakes its start.
+  // Quest session calls run one after another, so a stop never overtakes its start.
   const sessionQueue = useRef<Promise<unknown>>(Promise.resolve());
-  const sessionOn = useRef(false);
-  const sessionCount = useRef(0);
 
   useEffect(() => {
     AsyncStorage.getItem(STORE_KEY)
@@ -166,7 +194,7 @@ export default function App() {
         const mode: Mode = saved.mode === 'online' ? 'online' : 'demo';
         const trigger = isTrigger(saved.trigger) ? saved.trigger : '';
         const planQuestId = findQuest(saved.planQuestId)?.id ?? '';
-        setData({ ...DEFAULTS, ...saved, mode, trigger, planQuestId, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0 });
+        setData({ ...DEFAULTS, ...saved, mode, trigger, planQuestId, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0, running: runningFrom(saved.running), stats: statsFrom(saved.stats), card: cardFrom(saved.card) });
         setSelectedInterests(saved.interests?.length ? saved.interests : ['Art', 'Walking']);
         setSelectedTrigger(trigger);
         setGoalInput(String(saved.goal ?? DEFAULTS.goal));
@@ -192,7 +220,7 @@ export default function App() {
 
   // Page transitions: a deeper page slides in from the right, going back slides from the left,
   // tabs slide toward the side they sit on, and everything else fades in.
-  const page = screen === 'quest' && !activeQuest ? 'tabs' : screen;
+  const page = screen === 'quest' && !viewedQuest ? 'tabs' : screen;
   const pageKey = page === 'tabs' ? `tabs-${tab}` : page;
   const previousPage = useRef(pageKey);
   const tabOrder = ['tabs-today', 'tabs-squad', 'tabs-progress'];
@@ -203,7 +231,13 @@ export default function App() {
     : isDeep(previousPage.current) && page === 'tabs' ? -1
     : page === 'tabs' && tabOrder.includes(previousPage.current) ? Math.sign(tabOrder.indexOf(pageKey) - tabOrder.indexOf(previousPage.current))
     : 0;
-  useEffect(() => { previousPage.current = pageKey; currentPage.current = pageKey; }, [pageKey]);
+  useEffect(() => {
+    // A note is read once: leaving its page drops it.
+    const left = previousPage.current;
+    if (left !== pageKey) setNotice((current) => (current?.page === left ? null : current));
+    previousPage.current = pageKey;
+    currentPage.current = pageKey;
+  }, [pageKey]);
 
   const online = data.mode === 'online';
   const recommended = useMemo(() => recommendQuest(data.interests, 15), [data.interests]);
@@ -246,7 +280,22 @@ export default function App() {
   const squadBonus = online ? (data.squadName ? 10 : 0) : data.squadName || sampleSquad ? 10 : 0;
   const squadBonusLabel = data.squadName ? 'โบนัสทีม' : 'โบนัสทีมสมมติ';
 
-  const showNotice = (text: string, page = currentPage.current) => setNotice({ text, page });
+  const showNotice = (text: string, page = currentPage.current, icon: FeatherIcon = 'wifi-off') => setNotice({ text, page, icon });
+
+  // The time left is always worked out from the clock, so it stays right after a lock or a reload.
+  const running = data.running && data.running.mode === data.mode ? data.running : null;
+  const runningQuest = running ? findQuest(running.questId) : undefined;
+  const secondsLeft = running ? Math.max(0, Math.ceil((running.endsAt - Date.now()) / 1000)) : 0;
+  useEffect(() => {
+    if (!running) return;
+    const redraw = () => setTick((value) => value + 1);
+    const timer = setInterval(redraw, 1000);
+    const watcher = AppState.addEventListener('change', (state) => { if (state === 'active') redraw(); });
+    return () => { clearInterval(timer); watcher.remove(); };
+  }, [running?.endsAt]);
+
+  const earned = online && serverBadges ? serverBadges : earnedBadges(data.stats);
+  const myMember: Member = { ...data.card, shownBadges: data.card.shownBadges.filter((id) => earned.includes(id)), level: levelFor(data.xp), isMe: true };
 
   // Signs in once and reuses it; a failed sign-in is tried again on the next call.
   const ensureSignedIn = () => {
@@ -314,6 +363,59 @@ export default function App() {
       .catch(() => {
         if (dataRef.current.mode === 'online') showNotice('ต่อออนไลน์ไม่สำเร็จ ใช้ข้อมูลในเครื่องไปก่อน');
       });
+  };
+
+  // Level, badges and card from the server. Fails quietly: the phone's own copy stays.
+  const refreshProgress = () => {
+    const seq = ++progressSeq.current;
+    return runOnline(() => sync.getMyProgress())
+      .then((progress) => {
+        const got = progress.badges.filter(isBadgeId);
+        // A newer read or a save since then wins.
+        if (seq === progressSeq.current && dataRef.current.mode === 'online') {
+          setServerBadges(got);
+          setData((current) => ({ ...current, xp: progress.xp, card: cardFrom(progress) }));
+        }
+        return got;
+      })
+      .catch(() => undefined);
+  };
+  const onProgress = pageKey === 'tabs-progress';
+  useEffect(() => {
+    if (ready && online) refreshProgress();
+  }, [ready, online, onProgress]);
+
+  const watchMembers = pageKey === 'tabs-squad' && online && Boolean(data.squadName);
+  useEffect(() => {
+    if (!watchMembers) return;
+    let active = true;
+    runOnline(() => sync.getSquadMembers())
+      .then((rows) => { if (active) setMembers(rows.map((row) => ({ ...cardFrom(row), level: row.level, isMe: row.isMe }))); })
+      .catch(() => { if (active) setMembers(null); });
+    return () => { active = false; setMembers(null); };
+  }, [watchMembers, data.inviteCode, data.squadMembers]);
+
+  const saveCard = (card: PlayerCard): boolean | Promise<boolean> => {
+    setErrors({});
+    if (!online) {
+      setData((current) => ({ ...current, card }));
+      return true;
+    }
+    progressSeq.current += 1;
+    setSavingCard(true);
+    // Online the card is kept only once the server has accepted it.
+    return runOnline(() => sync.saveLook(card.name, card.look, card.shownBadges))
+      .then(() => {
+        progressSeq.current += 1;
+        setData((current) => ({ ...current, card }));
+        return true;
+      })
+      .catch((error) => {
+        const code = errorCode(error);
+        setErrors({ profile: code === 'locked_item' ? 'ยังไม่ปลดล็อก' : code === 'invalid_name' ? 'ชื่อนี้ใช้ไม่ได้ ลองชื่ออื่นนะ' : SAVE_FAILED });
+        return false;
+      })
+      .finally(() => setSavingCard(false));
   };
 
   // Full-screen sign-in: used by เริ่มเลย, ลองใหม่ and เปลี่ยนเป็นออนไลน์.
@@ -431,75 +533,135 @@ export default function App() {
     }
   };
 
-  const openQuest = (nextQuest = quest) => {
-    setActiveQuest(nextQuest);
-    setQuestStarted(false);
+  const openQuest = (nextQuest = quest, random = false) => {
+    setViewedQuest(nextQuest);
+    setFromRandom(random);
+    setErrors({});
     setScreen('quest');
   };
 
-  // These fail silently: the database part may not be installed yet.
-  const queueSession = (task: () => Promise<void>) => {
-    sessionQueue.current = sessionQueue.current.then(() => runOnline(task)).catch(() => undefined);
+  // Any quest except the one already shown.
+  const openRandomQuest = (shownId: string) => {
+    const others = quests.filter((item) => item.id !== shownId);
+    openQuest(others[Math.floor(Math.random() * others.length)], true);
+  };
+
+  const queueSession = <T,>(task: () => Promise<T>): Promise<T> => {
+    const result = sessionQueue.current.then(() => runOnline(task));
+    sessionQueue.current = result.catch(() => undefined);
+    return result;
   };
 
   const startQuest = (target: Quest) => {
-    setQuestStarted(true);
-    // Only a real online team has anyone to tell.
-    if (!online || !data.squadName) return;
-    sessionOn.current = true;
-    sessionCount.current += 1;
-    queueSession(() => sync.startQuestSession(target.id));
+    if (running || startingRef.current) return;
+    const mode = data.mode;
+    const fullTime = target.duration * 60000;
+    const begin = (ms: number) => setData((current) => ({ ...current, running: { questId: target.id, endsAt: Date.now() + ms, mode } }));
+    setErrors({});
+    if (mode === 'demo') {
+      begin(fullTime);
+      return;
+    }
+    // Online the server keeps its own start time, and checks it when the quest is finished.
+    startingRef.current = true;
+    setStarting(true);
+    queueSession(() => sync.startQuestSession(target.id))
+      .then(({ endsAt, serverNow }) => {
+        const left = Date.parse(endsAt) - Date.parse(serverNow);
+        begin(Number.isFinite(left) && left > 0 ? left : fullTime);
+      })
+      .catch((error) => {
+        // A database without rewards-and-timer.sql starts the session but sends no times back.
+        if (errorCode(error) === 'unknown' && (error as Error).message === 'no session returned') begin(fullTime);
+        else setErrors({ quest: 'เริ่มไม่ได้ ลองใหม่อีกที' });
+      })
+      .finally(() => {
+        startingRef.current = false;
+        setStarting(false);
+      });
   };
 
-  const leaveQuest = () => {
+  const leaveQuest = () => setScreen('tabs');
+
+  const cancelQuest = () => {
+    setData((current) => ({ ...current, running: null }));
+    setErrors({});
+    if (online) queueSession(() => sync.stopQuestSession()).catch(() => undefined);
+  };
+
+  /** Adds a finished quest and returns the notes worth celebrating. */
+  const recordQuest = (finished: Quest, reward: number, teamShare: number, withTeam: boolean, totalXp?: number) => {
+    const before = dataRef.current;
+    const today = getDateKey();
+    const newXp = totalXp ?? before.xp + reward;
+    const oldBadges = earnedBadges(before.stats);
+    const newBadges = earnedBadges(addToStats(before.stats, finished.interest, withTeam, today));
+    setData((current) => ({
+      ...current,
+      running: null,
+      xp: totalXp ?? current.xp + reward,
+      squadXp: current.squadXp + teamShare,
+      completed: [...current.completed, { title: finished.title, xp: reward }],
+      stats: addToStats(current.stats, finished.interest, withTeam, today),
+    }));
+    const levelUp = levelFor(newXp) > levelFor(before.xp) ? [`เลเวลอัป! ตอนนี้เลเวล ${levelFor(newXp)}`] : [];
+    return { levelUp, badgesWon: newBadges.filter((id) => !oldBadges.includes(id)) };
+  };
+
+  const showResults = () => {
+    setViewedQuest(null);
     setScreen('tabs');
-    if (!sessionOn.current) return;
-    sessionOn.current = false;
-    queueSession(() => sync.stopQuestSession());
+    setTab('progress');
   };
 
   const completeQuest = () => {
-    if (!activeQuest) return;
-    const reward = activeQuest.xp + squadBonus;
-    // Online without a real team there is no team XP to add.
-    const teamShare = online && !data.squadName ? 0 : reward;
-    setData((current) => ({
-      ...current,
-      xp: current.xp + reward,
-      squadXp: current.squadXp + teamShare,
-      completed: [...current.completed, { title: activeQuest.title, xp: reward }],
-    }));
-    setActiveQuest(null);
-    setScreen('tabs');
-    setTab('progress');
-    if (online) {
-      // Shown right away, then corrected with what the server says it gave.
-      const finished = activeQuest;
-      const index = data.completed.length;
-      const dateKey = getDateKey();
-      const hadSession = sessionOn.current;
-      const startedAs = sessionCount.current;
-      sessionOn.current = false;
-      runOnline(() => sync.completeQuest(finished.id, dateKey))
-        .then((result) => {
-          if (dataRef.current.mode !== 'online') return;
-          // result.squadXp is the team's all-time XP; today's team XP only moves by this quest.
-          const serverTeamShare = result.squadXp === null ? 0 : result.xpEarned;
-          setData((current) => ({
-            ...current,
-            xp: result.totalXp,
-            squadXp: Math.max(current.squadXp - teamShare + serverTeamShare, 0),
-            completed: current.completed.map((entry, i) => (i === index && entry.title === finished.title ? { ...entry, xp: result.xpEarned } : entry)),
-          }));
-        })
-        .catch(() => {
-          if (dataRef.current.mode === 'online') showNotice(SAVE_FAILED);
-        })
-        .finally(() => {
-          // Skipped if another quest was started meanwhile, so that one stays visible to friends.
-          if (hadSession && startedAs === sessionCount.current) queueSession(() => sync.stopQuestSession());
-        });
+    const finished = runningQuest;
+    if (!running || !finished || Date.now() < running.endsAt || finishingRef.current) return;
+    if (!online) {
+      const reward = finished.xp + squadBonus;
+      const { levelUp, badgesWon } = recordQuest(finished, reward, reward, Boolean(data.squadName));
+      showResults();
+      const notes = [...levelUp, ...badgeNote(badgesWon)];
+      if (notes.length) showNotice(notes.join(' · '), 'tabs-progress', 'award');
+      return;
     }
+    // Online nothing is added until the server says yes.
+    finishingRef.current = true;
+    setFinishing(true);
+    setErrors({});
+    const hadBadges = serverBadgesRef.current;
+    runOnline(() => sync.completeQuest(finished.id, getDateKey()))
+      .then((result) => {
+        if (dataRef.current.mode !== 'online') return;
+        // result.squadXp is the team's all-time XP; today's team XP only moves by this quest.
+        const inTeam = result.squadXp !== null;
+        const { levelUp } = recordQuest(finished, result.xpEarned, inTeam ? result.xpEarned : 0, inTeam, result.totalXp);
+        // Someone who left this page while it was saving is not pulled back.
+        if (currentPage.current === 'quest') showResults();
+        if (levelUp.length) showNotice(levelUp.join(' · '), 'tabs-progress', 'award');
+        refreshProgress().then((got) => {
+          const won = got && hadBadges ? got.filter((id) => !hadBadges.includes(id)) : [];
+          if (won.length) showNotice([...levelUp, ...badgeNote(won)].join(' · '), 'tabs-progress', 'award');
+        });
+      })
+      .catch((error) => {
+        if (dataRef.current.mode !== 'online') return;
+        const code = errorCode(error);
+        if (code === 'too_early') {
+          setErrors({ quest: 'ยังไม่ครบเวลา' });
+        } else if (code === 'no_session' || code === 'daily_limit') {
+          // This timer can never be claimed. The server's totals are read again in case it already was.
+          setData((current) => ({ ...current, running: null }));
+          setErrors({ quest: code === 'no_session' ? 'ต้องเริ่มภารกิจใหม่' : 'วันนี้เก็บ XP ครบแล้ว พรุ่งนี้ค่อยมาใหม่' });
+          refreshOnline();
+        } else {
+          setErrors({ quest: SAVE_FAILED });
+        }
+      })
+      .finally(() => {
+        finishingRef.current = false;
+        setFinishing(false);
+      });
   };
 
   const createSquad = () => {
@@ -568,7 +730,7 @@ export default function App() {
           </View>
           <View style={styles.noteBand}><Feather name="heart" size={19} color={theme.color.ink} /><View style={styles.flexOne}><Text style={styles.fieldLabel}>1. เลือกสิ่งที่ชอบ</Text><Text style={styles.noteBandText}>เราจะหาภารกิจที่เข้ากับคุณ</Text></View></View>
           <View style={styles.noteBand}><Feather name="edit-3" size={19} color={theme.color.ink} /><View style={styles.flexOne}><Text style={styles.fieldLabel}>2. กรอกเวลาเล่นมือถือ</Text><Text style={styles.noteBandText}>ดูในมือถือว่าวันนี้เล่นไปกี่นาที แล้วมากรอกทุกวัน</Text></View></View>
-          <View style={styles.noteBand}><Feather name="sun" size={19} color={theme.color.ink} /><View style={styles.flexOne}><Text style={styles.fieldLabel}>3. ทำภารกิจ รับ XP</Text><Text style={styles.noteBandText}>ภารกิจคือเรื่องสั้น ๆ ที่ทำนอกจอ ทำเสร็จได้แต้ม XP ทำคนเดียวหรือกับเพื่อนก็ได้</Text></View></View>
+          <View style={styles.noteBand}><Feather name="sun" size={19} color={theme.color.ink} /><View style={styles.flexOne}><Text style={styles.fieldLabel}>3. ทำภารกิจ รับ XP</Text><Text style={styles.noteBandText}>ภารกิจคือเรื่องสั้น ๆ ที่ทำนอกจอ ครบเวลาแล้วได้ XP เอาไปปลดล็อกของแต่งโปรไฟล์</Text></View></View>
           <Button label={data.interests.length ? 'กลับไปใช้แอป' : 'เริ่มเลย'} icon="arrow-right" onPress={data.interests.length ? skipTutorial : startOnline} />
           {!data.interests.length && <Button label="ลองโหมดตัวอย่าง" icon="smartphone" variant="secondary" onPress={() => chooseDemoMode()} />}
           <Text style={styles.demoNote}>แอปนี้ยังดูเวลาเล่นมือถือให้เองไม่ได้ ต้องกรอกเอง</Text>
@@ -648,39 +810,53 @@ export default function App() {
           </View>
           <Button label="บันทึกเวลา" icon="check" onPress={saveUsage} />
         </ScrollView>
-      ) : screen === 'quest' && activeQuest ? (
+      ) : screen === 'quest' && viewedQuest ? (
         <ScrollView contentContainerStyle={styles.screenContent}>
           <BackButton label="กลับหน้าเดิม" onPress={leaveQuest} />
-          <Text style={styles.screenTitle}>{activeQuest.title}</Text>
-          <Text style={styles.body}>{activeQuest.description}</Text>
+          <Text style={styles.screenTitle}>{viewedQuest.title}</Text>
+          <Text style={styles.body}>{viewedQuest.description}</Text>
           <View style={styles.questHero}>
-            <Text style={styles.questNumber}>{activeQuest.duration}</Text>
-            <Text style={styles.questNumberLabel}>นาทีพักจอ</Text>
+            <Text style={styles.questNumber}>{running?.questId === viewedQuest.id ? clock(secondsLeft) : viewedQuest.duration}</Text>
+            <Text style={styles.questNumberLabel}>{running?.questId !== viewedQuest.id ? 'นาทีพักจอ' : secondsLeft > 0 ? 'เวลาที่เหลือ' : 'ครบเวลาแล้ว'}</Text>
           </View>
-          <Text style={styles.fieldLabel}>ก่อนเริ่ม</Text>
-          <View style={styles.questSteps}>
-            <Feather name="sun" size={20} color={theme.color.ink} />
-            <Text style={styles.questStepText}>{activeQuest.action}</Text>
-          </View>
-          <View style={styles.rewardLine}>
-            <View style={styles.flexOne}><Text style={styles.rewardLabel}>ทำเสร็จได้</Text>{squadBonus > 0 && <Text style={styles.helper}>จากภารกิจ {activeQuest.xp} XP บวก{squadBonusLabel} {squadBonus} XP</Text>}</View>
-            <Text style={styles.rewardValue}>+{activeQuest.xp + squadBonus} XP</Text>
-          </View>
-          {questStarted ? (
-            <>
-              <View accessibilityLiveRegion="polite" style={styles.noteBand}>
-                <Feather name="clock" size={19} color={theme.color.ink} />
-                <View style={styles.flexOne}><Text style={styles.fieldLabel}>กำลังทำอยู่</Text><Text style={styles.noteBandText}>ไปทำให้เสร็จก่อน แล้วค่อยกลับมากดปุ่มนี้</Text></View>
+          <View style={styles.infoCard}>
+            {running?.questId !== viewedQuest.id && (
+              <View style={styles.infoRow}>
+                <Feather name="sun" size={20} color={theme.color.ink} />
+                <View style={styles.flexOne}><Text style={styles.cardLabel}>ก่อนเริ่ม</Text><Text style={styles.questStepText}>{viewedQuest.action}</Text></View>
               </View>
-              <Button key="done" label="ทำเสร็จแล้ว" icon="check-circle" onPress={completeQuest} />
+            )}
+            <View style={styles.infoRow}>
+              <Feather name="award" size={20} color={theme.color.ink} />
+              <View style={styles.flexOne}><Text style={styles.cardLabel}>ทำเสร็จได้</Text>{squadBonus > 0 && <Text style={styles.helper}>ภารกิจ {viewedQuest.xp} + {squadBonusLabel} {squadBonus}</Text>}</View>
+              <Text style={styles.rewardValue}>+{viewedQuest.xp + squadBonus} XP</Text>
+            </View>
+            {Boolean(viewedQuest.placeKeyword) && (
+              <View style={styles.infoLink}><TextButton label="ดูสถานที่ใกล้ฉัน" icon="map-pin" onPress={() => { Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(viewedQuest.placeKeyword!)}`).catch(() => undefined); }} /></View>
+            )}
+          </View>
+          <FieldError message={errors.quest} />
+          {running?.questId === viewedQuest.id ? (
+            <>
+              <Text accessibilityLiveRegion="polite" style={styles.demoNote}>{secondsLeft > 0 ? 'วางมือถือได้เลย ปิดจอหรือออกจากหน้านี้ เวลาก็ยังนับต่อ' : 'กดปุ่มข้างล่างเพื่อรับ XP'}</Text>
+              <Button key="done" label="ทำเสร็จแล้ว" icon="check-circle" onPress={completeQuest} disabled={secondsLeft > 0 || finishing} />
+              <Button key="cancel" label="เลิกก่อน" icon="x" variant="secondary" onPress={cancelQuest} disabled={finishing} />
+            </>
+          ) : running && runningQuest ? (
+            <>
+              <View style={styles.noteBand}>
+                <Feather name="clock" size={19} color={theme.color.ink} />
+                <View style={styles.flexOne}><Text style={styles.fieldLabel}>กำลังทำภารกิจอื่นอยู่</Text><Text style={styles.noteBandText}>{runningQuest.title} ทำได้ทีละอย่างนะ</Text></View>
+              </View>
+              <Button label="กลับไปที่ภารกิจ" icon="arrow-right" onPress={() => openQuest(runningQuest)} />
             </>
           ) : (
-            <Button key="start" label="เริ่มภารกิจ" icon="play" onPress={() => startQuest(activeQuest)} />
+            <>
+              <Button key="start" label="เริ่มภารกิจ" icon="play" onPress={() => startQuest(viewedQuest)} disabled={starting} />
+              {fromRandom && <Button label="สุ่มใหม่" icon="shuffle" variant="secondary" onPress={() => openRandomQuest(viewedQuest.id)} disabled={starting} />}
+            </>
           )}
-          {Boolean(activeQuest.placeKeyword) && (
-            <Button label="ดูสถานที่ใกล้ฉัน" icon="map-pin" variant="secondary" onPress={() => { Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(activeQuest.placeKeyword!)}`).catch(() => undefined); }} />
-          )}
-          {activeQuest.id === recommended.id && <Text style={styles.demoNote}>เราเลือกภารกิจนี้จากสิ่งที่คุณชอบและเวลาที่คุณมี</Text>}
+          {!fromRandom && viewedQuest.id === recommended.id && <Text style={styles.demoNote}>เราเลือกภารกิจนี้จากสิ่งที่คุณชอบและเวลาที่คุณมี</Text>}
         </ScrollView>
       ) : (
           /* key: each tab opens at its own top, not at the last tab's scroll position */
@@ -688,19 +864,24 @@ export default function App() {
             <Brand onHelp={() => setScreen('tutorial')} />
             {tab === 'today' && (
               <>
-                <View>
-                  <Text style={styles.screenTitle}>วันนี้พักจอกัน</Text>
-                  <Text style={styles.body}>ดูว่าเล่นไปกี่นาที แล้วพักด้วยภารกิจสั้น ๆ</Text>
-                </View>
+                <PageHeader title="วันนี้พักจอกัน" body="พักจอด้วยภารกิจสั้น ๆ" />
                 {!online && (
                   // Demo says so where people look first, with a one-tap way to go online.
-                  <View style={styles.noteBand}>
+                  <View style={styles.demoBar}>
                     <Feather name="smartphone" size={17} color={theme.color.ink} />
-                    <Text style={styles.noteBandText}>ตอนนี้ใช้โหมดตัวอย่าง</Text>
-                    <Button label="ใช้ออนไลน์" icon="wifi" variant="secondary" onPress={switchToOnline} />
+                    <Text style={styles.noteBandText}>โหมดตัวอย่าง</Text>
+                    <TextButton label="ใช้ออนไลน์" icon="wifi" onPress={switchToOnline} />
                   </View>
                 )}
 
+                {running && runningQuest ? (
+                  <View style={[styles.questCard, styles.runningCard]}>
+                    <View style={styles.questCardTop}><View style={styles.questMark}><Feather name="clock" size={21} color={theme.color.ink} /></View><Text style={styles.questDuration}>{secondsLeft > 0 ? `เหลือ ${clock(secondsLeft)}` : 'ครบเวลาแล้ว'}</Text></View>
+                    <Text style={styles.questCardTitle}>กำลังทำ: {runningQuest.title}</Text>
+                    <Button label="กลับไปที่ภารกิจ" icon="arrow-right" onPress={() => openQuest(runningQuest)} />
+                  </View>
+                ) : (
+                  <>
                 <View style={styles.sectionHeader}><Text style={[styles.sectionTitle, styles.flexShrink]}>{overGoal ? 'ถึงเวลาพักแล้ว' : 'ภารกิจสำหรับคุณ'}</Text><Text style={styles.interestTag}>{interestLabels[quest.interest]}</Text></View>
                 <Pressable accessibilityRole="button" accessibilityLabel={todayPlan ? `ดูภารกิจ ${quest.title} ${todayPlan}` : `ดูภารกิจ ${quest.title}`}onFocus={() => setFocusedField('quest')} onBlur={() => setFocusedField(null)} onPress={() => openQuest()} style={({ pressed }) => [styles.questCard, pressed && styles.pressed, focusedField === 'quest' && styles.focused]}>
                   <View style={styles.questCardTop}><View style={styles.questMark}><Feather name="target" size={21} color={theme.color.ink} /></View><Text style={styles.questDuration}>{quest.duration} นาที</Text></View>
@@ -709,13 +890,14 @@ export default function App() {
                   <Text style={styles.questCardBody}>{quest.description}</Text>
                   <View style={styles.questCardBottom}><Text style={styles.xpText}>+{quest.xp + squadBonus} XP</Text><View style={styles.cardAction}><Text style={styles.cardActionText}>ดูภารกิจ</Text><Feather name="chevron-right" size={16} color={theme.color.white} /></View></View>
                 </Pressable>
-                {todayPlan ? (
-                  <View style={styles.planChange}><TextButton label="เปลี่ยนแผน" icon="repeat" onPress={openPlan} /></View>
-                ) : (
-                  <Button label="ตั้งแผนพักจอ" icon="flag" variant="secondary" onPress={openPlan} compact />
+                <View style={styles.buttonRow}>
+                  <View style={styles.rowItem}><Button label={todayPlan ? 'เปลี่ยนแผน' : 'ตั้งแผนพักจอ'} icon={todayPlan ? 'repeat' : 'flag'} variant="secondary" onPress={openPlan} /></View>
+                  <View style={styles.rowItem}><Button label="สุ่มภารกิจ" icon="shuffle" variant="secondary" onPress={() => openRandomQuest(quest.id)} /></View>
+                </View>
+                  </>
                 )}
 
-                {friendRow && (
+                {friendRow && !running && (
                   <View style={styles.friendBox}>
                     {!online && <View style={styles.samplePill}><Text style={styles.sampleText}>ตัวอย่าง</Text></View>}
                     <Text style={styles.teaserTitle}>{`เพื่อนในทีม${friendRow.count === null ? '' : ` ${friendRow.count} คน`}กำลัง${friendRow.quest.title}อยู่ ไปด้วยไหม`}</Text>
@@ -735,12 +917,14 @@ export default function App() {
                     </View>
                   </View>
                   <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.max(usagePercent * 100, 3)}%`, backgroundColor: overGoal ? theme.color.accent : theme.color.accentAlt }]} /></View>
-                  <Text style={styles.goalLine}>ตั้งไว้ไม่เกิน {data.goal} นาที</Text>
-                  <Button label="แก้เวลา" icon="edit-2" variant="secondary" onPress={() => { setErrors({}); setMinutesInput(String(usageNow)); setGoalInput(String(data.goal)); setScreen('usage'); }} />
+                  <View style={styles.goalRow}>
+                    <Text style={[styles.goalLine, styles.flexShrink]}>ตั้งไว้ไม่เกิน {data.goal} นาที</Text>
+                    <TextButton label="แก้เวลา" icon="edit-2" onPress={() => { setErrors({}); setMinutesInput(String(usageNow)); setGoalInput(String(data.goal)); setScreen('usage'); }} />
+                  </View>
                 </View>
 
                 <Pressable accessibilityRole="button" onFocus={() => setFocusedField('teaser')} onBlur={() => setFocusedField(null)} onPress={() => setTab('squad')} style={({ pressed }) => [styles.squadTeaser, pressed && styles.pressed, focusedField === 'teaser' && styles.focused]}>
-                  <View style={styles.avatarStack}><View style={[styles.avatar, styles.avatarInk]}><Text style={styles.avatarInitial}>Y</Text></View><View style={[styles.avatar, styles.avatarPink]}><Text style={styles.avatarInitial}>+</Text></View></View>
+                  <View style={styles.questMark}><Feather name="users" size={20} color={theme.color.ink} /></View>
                   <View style={styles.flexOne}><Text style={styles.teaserTitle}>{data.squadName ? 'ดูทีมของคุณ' : 'สร้างทีม'}</Text><Text style={styles.teaserBody}>ชวนเพื่อนมาทำภารกิจด้วยกัน</Text></View><Feather name="chevron-right" size={18} color={theme.color.inkSoft} />
                 </Pressable>
               </>
@@ -748,8 +932,7 @@ export default function App() {
 
             {tab === 'squad' && (
               <>
-                <Text style={styles.screenTitle}>{data.squadName ? 'ทำภารกิจกับทีม' : 'สร้างทีม'}</Text>
-                <Text style={styles.body}>{data.squadName ? 'ดูรหัสชวนเพื่อน แล้วทำภารกิจด้วยกัน' : online ? 'ตั้งชื่อทีม หรือใส่รหัสจากเพื่อน' : 'ตั้งชื่อทีม แล้วทำภารกิจกับเพื่อน'}</Text>
+                <PageHeader title={data.squadName ? 'ทำภารกิจกับทีม' : 'สร้างทีม'} body={data.squadName ? 'ทำภารกิจด้วยกัน และชวนเพื่อนเพิ่ม' : online ? 'ตั้งชื่อทีม หรือใส่รหัสจากเพื่อน' : 'ตั้งชื่อทีม แล้วทำภารกิจกับเพื่อน'} />
                 {!data.squadName && (
                   <View style={styles.fieldGroup}>
                     <Text style={styles.fieldLabel}>ชื่อทีม</Text>
@@ -772,8 +955,12 @@ export default function App() {
                 <View style={styles.squadPanel}>
                   <View style={styles.squadPanelTop}><Text style={styles.cardLabel}>{data.squadName ? 'ทีมของคุณ' : 'ทีมสมมติ'}</Text><View style={styles.samplePill}><Text style={styles.sampleText}>{online ? 'ออนไลน์' : data.squadName ? 'อยู่ในเครื่องนี้' : 'ยังไม่ใช่ทีมจริง'}</Text></View></View>
                   <Text style={styles.squadName}>{data.squadName || 'แก๊งพักจอ'}</Text>
-                  <View style={styles.membersRow}><View style={[styles.avatar, styles.avatarInk]}><Text style={styles.avatarInitial}>Y</Text></View><View style={[styles.avatar, styles.avatarPink]}><Text style={styles.avatarInitial}>+</Text></View><Text style={styles.memberLabel}>{online ? `สมาชิก ${data.squadMembers} คน` : data.squadName ? 'คุณ' : 'คุณกับเพื่อน'}</Text></View>
                   {online && <Text style={styles.teaserBody}>วันนี้ทีมได้ {data.squadXp} XP</Text>}
+                  <View style={styles.squadRule} />
+                  <Text style={styles.cardLabel}>ภารกิจของทีม</Text>
+                  <Text style={styles.squadQuestTitle}>{recommended.title}</Text>
+                  <Text style={styles.teaserBody}>ทำด้วยกัน แล้วเก็บ XP เข้าทีม</Text>
+                  <Button label="ดูภารกิจนี้" icon="arrow-right" onPress={() => openQuest(recommended)}variant={data.squadName ? 'primary' : 'secondary'} />
                   {Boolean(data.inviteCode) && (
                     <>
                       <View style={styles.squadRule} />
@@ -783,10 +970,8 @@ export default function App() {
                     </>
                   )}
                   <View style={styles.squadRule} />
-                  <Text style={styles.cardLabel}>ภารกิจของทีม</Text>
-                  <Text style={styles.squadQuestTitle}>{recommended.title}</Text>
-                  <Text style={styles.teaserBody}>ทำด้วยกัน แล้วเก็บ XP เข้าทีม</Text>
-                  <Button label="ดูภารกิจนี้" icon="arrow-right" onPress={() => openQuest(recommended)}variant={data.squadName ? 'primary' : 'secondary'} />
+                  <View style={styles.squadPanelTop}><Text style={styles.cardLabel}>สมาชิกในทีม</Text>{online && <Text style={styles.memberLabel}>{data.squadMembers} คน</Text>}</View>
+                  {(online && members?.length ? members : [myMember]).map((member, index) => <MemberCard key={`${member.name}-${index}`} member={member} />)}
                   {online && (
                     <>
                       <Button label="ออกจากทีม" icon="log-out" variant="secondary" onPress={leaveSquad} disabled={squadBusy} />
@@ -800,12 +985,8 @@ export default function App() {
 
             {tab === 'progress' && (
               <>
-                <Text style={styles.screenTitle}>ดูผลงานของคุณ</Text>
-                <Text style={styles.body}>ดู XP ที่ได้ และภารกิจที่ทำเสร็จแล้ว</Text>
-                <View style={styles.xpPanel}>
-                  <View><Text style={[styles.cardLabel, styles.xpPanelLabel]}>XP ของคุณ</Text><Text style={styles.xpFigure}>{data.xp}</Text></View>
-                  <View style={styles.xpBadge}><Feather name="award" size={24} color={theme.color.ink} /></View>
-                </View>
+                <PageHeader title="ดูผลงานของคุณ" body="เก็บ XP ปลดล็อกของแต่งโปรไฟล์ และสะสมเหรียญ" />
+                <ProfileSection xp={data.xp} card={data.card} earned={earned} online={online} saving={savingCard} error={errors.profile} onSave={saveCard} />
                 <View style={styles.progressStats}>
                   <View style={styles.statBlock}><Text style={styles.statValue}>{data.completed.length}</Text><Text style={styles.statLabel}>ภารกิจที่ทำแล้ว</Text></View>
                   <View style={styles.statRule} />
@@ -817,12 +998,14 @@ export default function App() {
                 )) : (
                   <View style={styles.emptyState}><View style={styles.emptyMark}><Feather name="sun" size={22} color={theme.color.ink} /></View><Text style={styles.emptyTitle}>ภารกิจแรกรอคุณอยู่</Text><Text style={styles.body}>ลองไปทำสิ่งที่ชอบสักพักดูสิ</Text><Button label="ดูภารกิจเลย" icon="arrow-right" onPress={() => { setTab('today'); openQuest(); }} compact /></View>
                 )}
-                <View style={styles.noteBand}><Feather name={online ? 'cloud' : 'smartphone'} size={17} color={theme.color.ink} /><Text style={styles.noteBandText}>{online ? 'ผลงานของคุณบันทึกออนไลน์ด้วย' : 'ผลงานของคุณเก็บไว้ในเครื่องนี้'}</Text></View>
-                <View style={styles.modeRow}>
-                  <Text style={styles.helper}>ตอนนี้ใช้</Text>
-                  <View style={styles.samplePill}><Text style={styles.sampleText}>{online ? 'ออนไลน์' : 'โหมดตัวอย่าง'}</Text></View>
+                <View style={styles.infoCard}>
+                  <View style={styles.modeRow}>
+                    <Text style={styles.fieldLabel}>ตอนนี้ใช้</Text>
+                    <View style={styles.samplePill}><Text style={styles.sampleText}>{online ? 'ออนไลน์' : 'โหมดตัวอย่าง'}</Text></View>
+                  </View>
+                  <Text style={styles.helper}>{online ? 'ผลงานของคุณบันทึกออนไลน์ด้วย' : 'ผลงานของคุณเก็บไว้ในเครื่องนี้'}</Text>
+                  <Button label={online ? 'เปลี่ยนเป็นโหมดตัวอย่าง' : 'เปลี่ยนเป็นออนไลน์'} icon={online ? 'smartphone' : 'wifi'} variant="secondary" onPress={online ? switchToDemo : switchToOnline} />
                 </View>
-                <Button label={online ? 'เปลี่ยนเป็นโหมดตัวอย่าง' : 'เปลี่ยนเป็นออนไลน์'} icon={online ? 'smartphone' : 'wifi'} variant="secondary" onPress={online ? switchToDemo : switchToOnline} />
               </>
             )}
           </ScrollView>
@@ -830,7 +1013,7 @@ export default function App() {
       </PageTransition>
       {notice && notice.page === pageKey && (
         <View accessibilityLiveRegion="polite" style={styles.noticeBar}>
-          <Feather name="wifi-off" size={16} color={theme.color.ink} />
+          <Feather name={notice.icon} size={16} color={theme.color.ink} />
           <Text style={styles.noteBandText}>{notice.text}</Text>
         </View>
       )}
@@ -868,6 +1051,10 @@ function PageTransition({ from: fromProp, children }: { from: number; children: 
 function Brand({ onHelp }: { onHelp?: () => void }) {
   const [focused, setFocused] = useState(false);
   return <View style={styles.brand}><View style={styles.brandMark}><Feather name="link-2" size={17} color={theme.color.ink} /></View><Text style={styles.brandName}>AETHER LINK</Text>{onHelp ? <Pressable accessibilityRole="button" onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onHelp} style={({ pressed }) => [styles.helpButton, pressed && styles.pressed, focused && styles.focused]}><Feather name="help-circle" size={16} color={theme.color.ink} /><Text style={styles.helpText}>ดูวิธีใช้</Text></Pressable> : <Text style={styles.brandNote}>เวลาเป็นของคุณ</Text>}</View>;
+}
+
+function PageHeader({ title, body }: { title: string; body: string }) {
+  return <View style={styles.pageHeader}><Text style={styles.screenTitle}>{title}</Text><Text style={styles.body}>{body}</Text></View>;
 }
 
 function FieldError({ message }: { message?: string }) {
@@ -910,6 +1097,16 @@ function TabButton({ label, icon, selected, onPress }: { label: string; icon: ke
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: theme.color.paper },
+  runningCard: { gap: theme.space.md },
+  pageHeader: { gap: theme.space.xs },
+  demoBar: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingLeft: theme.space.md, paddingRight: theme.space.xs, borderRadius: theme.radius.field, backgroundColor: theme.color.paperAlt },
+  // Two equal buttons side by side, stacked when a phone is too narrow for both.
+  buttonRow: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm },
+  rowItem: { flexGrow: 1, flexBasis: 150 },
+  goalRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.xs },
+  infoCard: { padding: theme.space.md, borderRadius: theme.radius.field, backgroundColor: theme.color.paperLift, borderWidth: 1, borderColor: theme.color.rule, gap: theme.space.md },
+  infoLink: { marginLeft: -8, marginVertical: -theme.space.xs },
+  infoRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm },
   page: { flex: 1 },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: theme.space.md, backgroundColor: theme.color.paper },
   loadingText: { color: theme.color.inkSoft, fontSize: 16, fontFamily: theme.font.body },
@@ -967,11 +1164,6 @@ const styles = StyleSheet.create({
   questCardBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: theme.space.md },
   xpText: { color: theme.color.accentDeep, fontSize: 15, fontFamily: theme.font.strong },
   squadTeaser: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, padding: theme.space.sm, borderBottomWidth: 1, borderBottomColor: theme.color.rule },
-  avatarStack: { flexDirection: 'row', alignItems: 'center' },
-  avatar: { width: 36, height: 36, borderRadius: 18, borderColor: theme.color.paper, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
-  avatarInk: { backgroundColor: theme.color.ink },
-  avatarPink: { backgroundColor: theme.color.accentDeep, marginLeft: -9 },
-  avatarInitial: { color: theme.color.white, fontSize: 13, fontWeight: '800' },
   teaserTitle: { color: theme.color.ink, fontSize: 15, lineHeight: 20, fontFamily: theme.font.strong },
   teaserBody: { color: theme.color.inkSoft, fontSize: 14, lineHeight: 20, fontFamily: theme.font.body },
   tabBar: { width: '100%', maxWidth: 520, alignSelf: 'center', flexDirection: 'row', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: theme.color.rule, backgroundColor: theme.color.paper, paddingTop: 7, paddingBottom: 4, paddingHorizontal: theme.space.sm },
@@ -984,29 +1176,21 @@ const styles = StyleSheet.create({
   fieldLabel: { color: theme.color.ink, fontSize: 14, fontFamily: theme.font.strong },
   input: { minHeight: 44, paddingHorizontal: theme.space.md, borderWidth: 2, borderColor: theme.color.ink, borderRadius: theme.radius.field, backgroundColor: theme.color.paperLift, color: theme.color.ink, fontSize: 17, fontFamily: theme.font.body },
   inputFocused: { outlineColor: theme.color.focus, outlineWidth: 2 },
-  noteBand: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, padding: theme.space.md, borderRadius: theme.radius.field, backgroundColor: theme.color.paperAlt, marginVertical: theme.space.sm },
+  noteBand: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, padding: theme.space.md, borderRadius: theme.radius.field, backgroundColor: theme.color.paperAlt },
   noteBandText: { flex: 1, color: theme.color.inkSoft, fontSize: 14, lineHeight: 20 },
   backButton: { minHeight: 44, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: theme.space.xs, paddingHorizontal: 8, borderRadius: theme.radius.field },
   backText: { color: theme.color.ink, fontSize: 14, fontWeight: '700' },
   questHero: { minHeight: 150, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.card, backgroundColor: theme.color.accentAlt, borderWidth: 5, borderColor: theme.color.white },
   questNumber: { color: theme.color.ink, fontSize: 66, lineHeight: 72, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
   questNumberLabel: { color: theme.color.ink, fontSize: 14, fontFamily: theme.font.medium },
-  questSteps: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, padding: theme.space.md, borderBottomWidth: 1, borderBottomColor: theme.color.rule },
   questStepText: { flex: 1, color: theme.color.inkSoft, fontSize: 15, lineHeight: 22, fontFamily: theme.font.body },
-  rewardLine: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.sm, paddingVertical: theme.space.xs,borderBottomWidth: 1, borderBottomColor: theme.color.rule, marginBottom: theme.space.sm },
-  rewardLabel: { color: theme.color.inkSoft, fontSize: 15, fontFamily: theme.font.body },
   rewardValue: { color: theme.color.ink, fontSize: 18, fontFamily: theme.font.strong },
   squadPanel: { padding: theme.space.md, borderRadius: theme.radius.card, backgroundColor: theme.color.accentAlt, gap: theme.space.sm, marginTop: theme.space.lg },
   squadPanelTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.xs },
   squadName: { color: theme.color.ink, fontSize: 27, lineHeight: 32, fontFamily: theme.font.display, textTransform: 'uppercase' },
-  membersRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginVertical: 4 },
   memberLabel: { color: theme.color.inkSoft, fontSize: 14, fontFamily: theme.font.medium, marginLeft: 4 },
   squadRule: { height: 1, backgroundColor: theme.color.ink, opacity: 0.2, marginVertical: theme.space.xs },
   squadQuestTitle: { color: theme.color.ink, fontSize: 19, lineHeight: 25, fontFamily: theme.font.strong },
-  xpPanel: { minHeight: 150, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: theme.space.lg, borderRadius: theme.radius.card, borderWidth: 5, borderColor: theme.color.white, backgroundColor: theme.color.accentDeep, shadowColor: theme.color.ink, shadowOffset: theme.shadow.offset, shadowOpacity: theme.shadow.opacity, shadowRadius: theme.shadow.radius, elevation: theme.shadow.elevation, marginTop: theme.space.lg },
-  xpPanelLabel: { color: theme.color.white },
-  xpFigure: { color: theme.color.white, fontSize: 58, lineHeight: 66, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
-  xpBadge: { width: 54, height: 54, borderRadius: 20, backgroundColor: theme.color.accentAlt, alignItems: 'center', justifyContent: 'center' },
   progressStats: { flexDirection: 'row', alignItems: 'center', paddingVertical: theme.space.md, borderBottomWidth: 1, borderBottomColor: theme.color.rule, marginBottom: theme.space.md },
   statBlock: { flex: 1, alignItems: 'flex-start', gap: 2, paddingHorizontal: theme.space.sm },
   statValue: { color: theme.color.ink, fontSize: 26, lineHeight: 32, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
@@ -1023,7 +1207,7 @@ const styles = StyleSheet.create({
   helpText: { color: theme.color.ink, fontSize: 14, fontFamily: theme.font.medium },
   fieldError: { color: theme.color.accentDeep, fontSize: 14, lineHeight: 20, fontFamily: theme.font.medium },
   flexShrink: { flexShrink: 1 },
-  secondaryButton: { minHeight: 44, borderWidth: 2, borderColor: theme.color.ink, backgroundColor: theme.color.paperLift, shadowOpacity: 0, elevation: 0 },
+  secondaryButton: { minHeight: 44, paddingHorizontal: theme.space.sm, borderWidth: 2, borderColor: theme.color.ink, backgroundColor: theme.color.paperLift, shadowOpacity: 0, elevation: 0 },
   secondaryText: { color: theme.color.ink },
   cardAction: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: theme.space.md, borderRadius: theme.radius.control, backgroundColor: theme.color.accentDeep },
   cardActionText: { color: theme.color.white, fontSize: 14, fontFamily: theme.font.strong },
@@ -1034,7 +1218,6 @@ const styles = StyleSheet.create({
   planCard: { flexDirection: 'row', alignItems: 'center', gap: theme.space.md, minHeight: 96 },
   planCardText: { flex: 1, color: theme.color.ink, fontSize: 18, lineHeight: 27, fontFamily: theme.font.strong },
   planText: { color: theme.color.ink, fontSize: 18, lineHeight: 27, marginTop: theme.space.md, fontFamily: theme.font.strong },
-  planChange: { alignSelf: 'flex-end' },
   friendBox: { padding: theme.space.md, borderRadius: theme.radius.field, backgroundColor: theme.color.paperAlt, gap: theme.space.sm },
   // Side by side when there is room, stacked on narrow phones.
   friendActions: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm },

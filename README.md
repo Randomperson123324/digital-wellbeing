@@ -11,6 +11,10 @@ The mode can be switched later from the progress tab.
 
 Onboarding also asks when the player usually scrolls and offers a ready-made if-then plan; Today shows that plan with one button. In a team, players see teammates doing a quest right now and can join in one tap (refreshed while Today is open; no push notifications). Quests with a place can open a Google Maps search near the player. The database part of this is [`supabase/plan-and-friends.sql`](supabase/plan-and-friends.sql): run it once in the SQL editor.
 
+A quest is timed for real: **ทำเสร็จแล้ว** unlocks only when its minutes have passed, and the timer keeps counting after a lock, a reload or leaving the page (it cannot tell whether the phone was put down, and there is no time's-up notification). **สุ่มภารกิจ** opens a random quest. Total XP sets a level (it is never spent); levels unlock profile icons, frames and card colours, quests earn badges, and teammates see each other's cards.
+
+Online, the server checks the timer and the unlocks. The database part is [`supabase/rewards-and-timer.sql`](supabase/rewards-and-timer.sql): run it once, after `plan-and-friends.sql`. Deploy this version of the app first: it also works with the old database, while older builds cannot record a finished quest once the SQL has run.
+
 ## Run on Windows
 
 1. Install Node.js LTS and Git, then install dependencies from this folder:

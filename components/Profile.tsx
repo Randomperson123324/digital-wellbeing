@@ -5,6 +5,14 @@ import { badges, colors, frames, icons, levelFor, levelXp, nextUnlock, type Badg
 import { theme } from '../theme';
 
 const MAX_SHOWN = 3;
+// The editor shows one group at a time, so it stays short.
+const SECTIONS = [
+  { id: 'icon', label: 'ไอคอน' },
+  { id: 'frame', label: 'กรอบ' },
+  { id: 'color', label: 'สี' },
+  { id: 'badge', label: 'เหรียญ' },
+] as const;
+type SectionId = (typeof SECTIONS)[number]['id'];
 
 type ProfileSectionProps = {
   xp: number;
@@ -13,11 +21,13 @@ type ProfileSectionProps = {
   online: boolean;
   saving?: boolean;
   error?: string;
-  onSave: (card: PlayerCard) => void;
+  /** True when the card was saved, so the editor can close. */
+  onSave: (card: PlayerCard) => boolean | Promise<boolean>;
 };
 
 export function ProfileSection({ xp, card, earned, online, saving = false, error, onSave }: ProfileSectionProps) {
   const [editing, setEditing] = useState(false);
+  const [section, setSection] = useState<SectionId>('icon');
   const [draft, setDraft] = useState(card);
   const [nameError, setNameError] = useState('');
   const [badgeNote, setBadgeNote] = useState('');
@@ -46,6 +56,7 @@ export function ProfileSection({ xp, card, earned, online, saving = false, error
     setNameError('');
     setBadgeNote('');
     setDraft(card);
+    setSection('icon');
     setEditing(!editing);
   };
 
@@ -59,44 +70,49 @@ export function ProfileSection({ xp, card, earned, online, saving = false, error
     setDraft({ ...draft, shownBadges: selected ? shown.filter((item) => item !== id) : [...shown, id] });
   };
 
-  const save = () => {
+  const save = async () => {
     const name = draft.name.trim();
     if (!name) {
       setNameError('ใส่ชื่อก่อนนะ');
       return;
     }
     setNameError('');
-    onSave({ ...draft, name, shownBadges: shown });
+    if (await onSave({ ...draft, name, shownBadges: shown })) setEditing(false);
   };
 
   return (
     <View style={styles.section}>
-      <View style={styles.panel}>
-        <View style={styles.levelTop}>
-          <Text style={styles.levelTitle}>เลเวล {level}</Text>
-          <Text style={styles.xpTotal}>{xp} XP</Text>
+      {/* While editing, the preview shrinks to one row so the save button stays near. */}
+      {editing ? (
+        <MemberCard member={{ ...preview, shownBadges: shown, level, isMe: false }} />
+      ) : (
+        <ProfileCard card={preview} level={level} badgeIds={preview.shownBadges.filter((id) => earned.includes(id))} />
+      )}
+
+      {online ? <Text style={styles.onlineNote}>เพื่อนในทีมเห็นชื่อและการ์ดนี้</Text> : null}
+
+      {!editing ? (
+        <View style={styles.panel}>
+          <View style={styles.levelTop}>
+            <Text style={styles.label}>XP ของคุณ</Text>
+            <Text style={styles.xpTotal}>{xp} XP</Text>
+          </View>
+          <View
+            accessibilityRole="progressbar"
+            accessibilityLabel={unlockLine}
+            accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }}
+            style={styles.track}
+          >
+            <View style={[styles.fill, { width: `${progress * 100}%` }]} />
+          </View>
+          <Text style={styles.helper}>{unlockLine}</Text>
+          <ErrorText message={error} />
+          <Tap onPress={toggleEditor} expanded={false} style={styles.secondaryButton}>
+            <Text style={styles.secondaryText}>แต่งโปรไฟล์</Text>
+            <Feather name="edit-2" size={18} color={theme.color.ink} />
+          </Tap>
         </View>
-        <View
-          accessibilityRole="progressbar"
-          accessibilityLabel={unlockLine}
-          accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }}
-          style={styles.track}
-        >
-          <View style={[styles.fill, { width: `${progress * 100}%` }]} />
-        </View>
-        <Text style={styles.helper}>{unlockLine}</Text>
-      </View>
-
-      <ProfileCard card={preview} level={level} badgeIds={preview.shownBadges.filter((id) => earned.includes(id))} />
-
-      {online ? <Text style={styles.helper}>เพื่อนในทีมเห็นชื่อและการ์ดนี้</Text> : null}
-
-      <Tap onPress={toggleEditor} expanded={editing} style={styles.secondaryButton}>
-        <Text style={styles.secondaryText}>{editing ? 'ปิด' : 'แต่งโปรไฟล์'}</Text>
-        <Feather name={editing ? 'x' : 'edit-2'} size={18} color={theme.color.ink} />
-      </Tap>
-
-      {!editing ? <ErrorText message={error} /> : (
+      ) : (
         <View style={styles.panel}>
           <Text style={styles.label}>ชื่อของคุณ</Text>
           <TextInput
@@ -113,59 +129,77 @@ export function ProfileSection({ xp, card, earned, online, saving = false, error
           />
           <ErrorText message={nameError} />
 
-          <Picker title="ไอคอน">
-            {icons.map((item) => (
-              <Choice key={item.id} label={item.label} unlockAt={item.level} level={level} selected={draft.look.icon === item.id} onPress={() => setLook({ icon: item.id })}>
-                <Feather name={item.icon} size={17} color={theme.color.ink} />
-              </Choice>
-            ))}
-          </Picker>
-
-          <Picker title="กรอบรูป">
-            {frames.map((item) => (
-              <Choice key={item.id} label={item.label} unlockAt={item.level} level={level} selected={draft.look.frame === item.id} onPress={() => setLook({ frame: item.id })}>
-                <View style={[styles.swatch, { backgroundColor: item.ring ?? 'transparent' }]} />
-              </Choice>
-            ))}
-          </Picker>
-
-          <Picker title="สีการ์ด">
-            {colors.map((item) => (
-              <Choice key={item.id} label={item.label} unlockAt={item.level} level={level} selected={draft.look.color === item.id} onPress={() => setLook({ color: item.id })}>
-                <View style={[styles.swatch, { backgroundColor: item.background }]} />
-              </Choice>
-            ))}
-          </Picker>
-
-          <Text style={styles.label}>ป้ายที่จะโชว์ ({shown.length}/{MAX_SHOWN})</Text>
-          {badges.map((badge) => {
-            const has = earned.includes(badge.id);
-            const selected = shown.includes(badge.id);
-            return (
-              <Tap
-                key={badge.id}
-                role="checkbox"
-                label={`${badge.label} ${badge.how}`}
-                selected={selected}
-                disabled={!has}
-                onPress={() => toggleBadge(badge.id)}
-                style={[styles.badgeRow, selected && styles.chosen, !has && styles.locked]}
-              >
-                <Feather name={badge.icon} size={20} color={theme.color.ink} />
-                <View style={styles.grow}>
-                  <Text style={styles.choiceText}>{badge.label}</Text>
-                  <Text style={styles.small}>{badge.how}</Text>
-                </View>
-                <Feather name={!has ? 'lock' : selected ? 'check-square' : 'square'} size={18} color={theme.color.ink} />
+          <View accessibilityRole="tablist" style={styles.segments}>
+            {SECTIONS.map((item) => (
+              <Tap key={item.id} role="tab" selected={section === item.id} onPress={() => setSection(item.id)} style={[styles.segment, section === item.id && styles.segmentOn]}>
+                <Text style={[styles.choiceText, section === item.id && styles.segmentTextOn]}>{item.label}</Text>
               </Tap>
-            );
-          })}
-          {badgeNote ? <Text accessibilityLiveRegion="polite" style={styles.note}>{badgeNote}</Text> : null}
+            ))}
+          </View>
+
+          {section === 'icon' ? (
+            <Picker title="ไอคอน">
+              {icons.map((item) => (
+                <Choice key={item.id} label={item.label} unlockAt={item.level} level={level} selected={draft.look.icon === item.id} onPress={() => setLook({ icon: item.id })}>
+                  <Feather name={item.icon} size={20} color={theme.color.ink} />
+                </Choice>
+              ))}
+            </Picker>
+          ) : section === 'frame' ? (
+            <Picker title="กรอบรูป">
+              {frames.map((item) => (
+                <Choice key={item.id} label={item.label} unlockAt={item.level} level={level} selected={draft.look.frame === item.id} onPress={() => setLook({ frame: item.id })}>
+                  <View style={[styles.swatch, { backgroundColor: item.ring ?? 'transparent' }]} />
+                </Choice>
+              ))}
+            </Picker>
+          ) : section === 'color' ? (
+            <Picker title="สีการ์ด">
+              {colors.map((item) => (
+                <Choice key={item.id} label={item.label} unlockAt={item.level} level={level} selected={draft.look.color === item.id} onPress={() => setLook({ color: item.id })}>
+                  <View style={[styles.swatch, { backgroundColor: item.background }]} />
+                </Choice>
+              ))}
+            </Picker>
+          ) : (
+            <View style={styles.picker}>
+              <Text style={styles.label}>เลือกโชว์บนการ์ด ({shown.length}/{MAX_SHOWN})</Text>
+              <View style={styles.grid}>
+                {badges.map((badge) => {
+                  const has = earned.includes(badge.id);
+                  const selected = shown.includes(badge.id);
+                  return (
+                    <Tap
+                      key={badge.id}
+                      role="checkbox"
+                      label={`${badge.label} ${badge.how}`}
+                      selected={selected}
+                      disabled={!has}
+                      onPress={() => toggleBadge(badge.id)}
+                      style={[styles.badgeTile, selected && styles.chosen, !has && styles.locked]}
+                    >
+                      <View style={styles.badgeTop}>
+                        <Feather name={badge.icon} size={20} color={theme.color.ink} />
+                        <Feather name={!has ? 'lock' : selected ? 'check-square' : 'square'} size={16} color={theme.color.ink} />
+                      </View>
+                      <Text style={styles.choiceText}>{badge.label}</Text>
+                      <Text style={styles.small}>{badge.how}</Text>
+                    </Tap>
+                  );
+                })}
+              </View>
+              {badgeNote ? <Text accessibilityLiveRegion="polite" style={styles.note}>{badgeNote}</Text> : null}
+            </View>
+          )}
 
           <ErrorText message={error} />
           <Tap onPress={save} disabled={saving} busy={saving} style={[styles.primaryButton, saving && styles.locked]}>
             <Text style={styles.primaryText}>{saving ? 'กำลังบันทึก...' : 'บันทึกโปรไฟล์'}</Text>
             <Feather name="check" size={18} color={theme.color.white} />
+          </Tap>
+          <Tap onPress={toggleEditor} expanded style={styles.secondaryButton}>
+            <Text style={styles.secondaryText}>ปิด</Text>
+            <Feather name="x" size={18} color={theme.color.ink} />
           </Tap>
         </View>
       )}
@@ -238,8 +272,7 @@ function BadgePills({ ids }: { ids: BadgeId[] }) {
 function Picker({ title, children }: { title: string; children: ReactNode }) {
   return (
     <View style={styles.picker}>
-      <Text style={styles.label}>{title}</Text>
-      <View accessibilityRole="radiogroup" accessibilityLabel={title} style={styles.wrap}>{children}</View>
+      <View accessibilityRole="radiogroup" accessibilityLabel={title} style={styles.grid}>{children}</View>
     </View>
   );
 }
@@ -253,15 +286,15 @@ function Choice({ label, unlockAt, level, selected, onPress, children }: { label
       selected={selected}
       disabled={locked}
       onPress={onPress}
-      style={[styles.chip, selected && styles.chosen, locked && styles.chipLocked]}
+      style={[styles.tile, selected && styles.chosen, locked && styles.tileLocked]}
     >
       {children}
-      <Text style={styles.choiceText}>{label}</Text>
+      <Text style={styles.tileText}>{label}</Text>
       {locked ? (
-        <>
-          <Feather name="lock" size={14} color={theme.color.inkSoft} />
+        <View style={styles.lockLine}>
+          <Feather name="lock" size={12} color={theme.color.inkSoft} />
           <Text style={styles.small}>เลเวล {unlockAt}</Text>
-        </>
+        </View>
       ) : selected ? <Feather name="check" size={15} color={theme.color.ink} /> : null}
     </Tap>
   );
@@ -271,7 +304,7 @@ type TapProps = {
   onPress: () => void;
   style: StyleProp<ViewStyle>;
   children: ReactNode;
-  role?: 'button' | 'radio' | 'checkbox';
+  role?: 'button' | 'radio' | 'checkbox' | 'tab';
   label?: string;
   selected?: boolean;
   disabled?: boolean;
@@ -281,13 +314,14 @@ type TapProps = {
 
 function Tap({ onPress, style, children, role = 'button', label, selected, disabled = false, busy, expanded }: TapProps) {
   const [focused, setFocused] = useState(false);
-  const state: AccessibilityState = { disabled, selected, busy, expanded, checked: role === 'button' ? undefined : selected };
+  const state: AccessibilityState = { disabled, selected, busy, expanded, checked: role === 'radio' || role === 'checkbox' ? selected : undefined };
   return (
     <Pressable
       accessibilityRole={role}
       accessibilityLabel={label}
       accessibilityState={state}
       aria-checked={state.checked}
+      aria-selected={role === 'tab' ? selected : undefined}
       aria-expanded={expanded}
       disabled={disabled}
       onPress={onPress}
@@ -342,13 +376,22 @@ const styles = StyleSheet.create({
   picker: { gap: theme.space.xs },
   label: { color: theme.color.ink, fontSize: 14, lineHeight: 21, fontFamily: theme.font.strong },
   input: { minHeight: 44, width: '100%', paddingHorizontal: theme.space.md, borderWidth: 2, borderColor: theme.color.ink, borderRadius: theme.radius.field, backgroundColor: theme.color.paperLift, color: theme.color.ink, fontSize: 17, fontFamily: theme.font.body },
-  chip: { minHeight: 44, minWidth: 44, maxWidth: '100%', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: theme.space.sm, paddingVertical: 4, borderRadius: theme.radius.control, borderWidth: 2, borderColor: theme.color.rule, backgroundColor: theme.color.paperLift },
   chosen: { borderColor: theme.color.ink, backgroundColor: theme.color.accentAlt },
-  chipLocked: { backgroundColor: theme.color.paperAlt },
+  onlineNote: { color: theme.color.muted, fontSize: 13, lineHeight: 19, textAlign: 'center', fontFamily: theme.font.body },
+  segments: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: theme.radius.control, backgroundColor: theme.color.paperAlt },
+  segment: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.control },
+  segmentOn: { backgroundColor: theme.color.ink },
+  segmentTextOn: { color: theme.color.white },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.xs },
+  tile: { width: '31%', flexGrow: 1, maxWidth: '33%', minHeight: 76, alignItems: 'center', justifyContent: 'center', gap: 4, padding: 6, borderRadius: theme.radius.field, borderWidth: 2, borderColor: theme.color.rule, backgroundColor: theme.color.paperLift },
+  tileLocked: { backgroundColor: theme.color.paperAlt },
+  tileText: { color: theme.color.ink, fontSize: 13, lineHeight: 18, textAlign: 'center', fontFamily: theme.font.medium },
+  badgeTile: { width: '47%', flexGrow: 1, minHeight: 92, gap: 2, padding: theme.space.sm, borderRadius: theme.radius.field, borderWidth: 2, borderColor: theme.color.rule, backgroundColor: theme.color.paperLift },
+  lockLine: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  badgeTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   swatch: { width: 18, height: 18, borderRadius: 9, borderWidth: 1, borderColor: theme.color.ink },
   choiceText: { color: theme.color.ink, fontSize: 14, lineHeight: 21, fontFamily: theme.font.medium },
   small: { color: theme.color.inkSoft, fontSize: 12, lineHeight: 18, fontFamily: theme.font.body },
-  badgeRow: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.sm, paddingVertical: theme.space.xs, borderRadius: theme.radius.field, borderWidth: 2, borderColor: theme.color.rule, backgroundColor: theme.color.paperLift },
   locked: { opacity: 0.55 },
   note: { color: theme.color.warning, fontSize: 14, lineHeight: 21, fontFamily: theme.font.medium },
   error: { color: theme.color.accentDeep, fontSize: 14, lineHeight: 21, fontFamily: theme.font.medium },
