@@ -1,55 +1,81 @@
--- AETHER LINK MVP schema. Apply in the Supabase SQL editor after creating a project.
-create table if not exists public.profiles (
+-- AETHER LINK schema. Applied to the Supabase project "aether-link" as migration aether_link_initial.
+-- Every player signs in anonymously (role "authenticated"). XP, squads and invite codes are written
+-- only by the functions at the bottom, so a client cannot give itself XP or join a team without its code.
+-- Dates come from the phone (its local day), never from the server clock: Thailand is UTC+7.
+
+create schema if not exists private;
+
+-- Tables --------------------------------------------------------------------------------------------
+
+create table public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
-  display_name text not null default 'Friend',
+  display_name text not null default 'เพื่อน' check (char_length(display_name) between 1 and 32),
   interests text[] not null default '{}',
   daily_goal_minutes integer not null default 60 check (daily_goal_minutes between 1 and 1440),
+  app_name text not null default 'โซเชียล' check (char_length(app_name) between 1 and 32),
   xp integer not null default 0 check (xp >= 0),
   created_at timestamptz not null default now()
 );
 
-create table if not exists public.usage_logs (
-  id uuid primary key default gen_random_uuid(),
+create table public.usage_logs (
   user_id uuid not null references auth.users(id) on delete cascade,
-  app_name text not null,
+  log_date date not null,
+  app_name text not null check (char_length(app_name) between 1 and 32),
   minutes integer not null check (minutes between 0 and 1440),
-  logged_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  primary key (user_id, log_date)
 );
 
-create table if not exists public.quests (
-  id uuid primary key default gen_random_uuid(),
+create table public.quests (
+  id text primary key,
   title text not null,
   interest text not null,
   duration_minutes integer not null check (duration_minutes > 0),
-  xp_reward integer not null default 20 check (xp_reward >= 0),
+  xp_reward integer not null check (xp_reward >= 0),
   is_active boolean not null default true
 );
 
-create table if not exists public.squads (
+create table public.squads (
   id uuid primary key default gen_random_uuid(),
-  name text not null,
+  name text not null check (char_length(name) between 1 and 32),
   invite_code text not null unique,
   owner_id uuid not null references auth.users(id) on delete cascade,
   xp integer not null default 0 check (xp >= 0),
   created_at timestamptz not null default now()
 );
+create index squads_owner_id_idx on public.squads (owner_id);
 
-create table if not exists public.squad_members (
+create table public.squad_members (
   squad_id uuid not null references public.squads(id) on delete cascade,
-  user_id uuid not null references auth.users(id) on delete cascade,
+  user_id uuid not null unique references auth.users(id) on delete cascade, -- one team per player
   joined_at timestamptz not null default now(),
   primary key (squad_id, user_id)
 );
 
-create table if not exists public.quest_completions (
+create table public.quest_completions (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
-  quest_id uuid references public.quests(id) on delete set null,
+  quest_id text references public.quests(id) on delete set null,
   squad_id uuid references public.squads(id) on delete set null,
   title text not null,
-  xp_earned integer not null default 0 check (xp_earned >= 0),
+  xp_earned integer not null check (xp_earned >= 0),
+  completed_on date not null,
   completed_at timestamptz not null default now()
 );
+create index quest_completions_user_day_idx on public.quest_completions (user_id, completed_on);
+create index quest_completions_squad_day_idx on public.quest_completions (squad_id, completed_on);
+create index quest_completions_quest_id_idx on public.quest_completions (quest_id);
+
+-- The same six quests as quests.ts (ids and XP must match).
+insert into public.quests (id, title, interest, duration_minutes, xp_reward) values
+  ('sketch', 'วาดของใกล้ตัว', 'Art', 15, 20),
+  ('walk', 'ออกไปเดินเล่น', 'Walking', 15, 20),
+  ('read', 'อ่านหนังสือ', 'Reading', 15, 20),
+  ('music', 'ฟังหรือเล่นเพลง', 'Music', 15, 20),
+  ('cook', 'ทำของกินง่าย ๆ', 'Cooking', 15, 20),
+  ('move', 'ยืดเส้นยืดสาย', 'Sport', 10, 15);
+
+-- Who may touch what -------------------------------------------------------------------------------
 
 alter table public.profiles enable row level security;
 alter table public.usage_logs enable row level security;
@@ -58,48 +84,176 @@ alter table public.squads enable row level security;
 alter table public.squad_members enable row level security;
 alter table public.quest_completions enable row level security;
 
-create or replace function public.is_squad_member(check_squad_id uuid)
+revoke all on public.profiles, public.usage_logs, public.quests, public.squads, public.squad_members, public.quest_completions from anon;
+revoke insert, update, delete on public.profiles, public.quests, public.squads, public.squad_members, public.quest_completions from authenticated;
+-- A player edits their own settings, never their XP.
+grant update (display_name, interests, daily_goal_minutes, app_name) on public.profiles to authenticated;
+
+create function private.is_squad_member(check_squad_id uuid)
 returns boolean
 language sql
+stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select exists (
     select 1 from public.squad_members
-    where squad_id = check_squad_id and user_id = auth.uid()
+    where squad_id = check_squad_id and user_id = (select auth.uid())
   );
 $$;
+grant usage on schema private to authenticated;
+revoke execute on function private.is_squad_member(uuid) from public, anon;
+grant execute on function private.is_squad_member(uuid) to authenticated;
 
-create or replace function public.add_squad_owner_as_member()
+create policy "Players read their profile" on public.profiles for select to authenticated using ((select auth.uid()) = id);
+create policy "Players edit their profile" on public.profiles for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id);
+create policy "Players manage their usage" on public.usage_logs for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+create policy "Active quests are readable" on public.quests for select to authenticated using (is_active);
+create policy "Members read their squad" on public.squads for select to authenticated using (private.is_squad_member(id));
+create policy "Members read their squad members" on public.squad_members for select to authenticated using (private.is_squad_member(squad_id));
+create policy "Players read their completions" on public.quest_completions for select to authenticated using ((select auth.uid()) = user_id);
+
+-- A profile row for every new player.
+create function private.handle_new_user()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 begin
-  insert into public.squad_members (squad_id, user_id)
-  values (new.id, new.owner_id);
+  insert into public.profiles (id) values (new.id) on conflict (id) do nothing;
   return new;
 end;
 $$;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function private.handle_new_user();
 
-drop trigger if exists add_squad_owner_after_create on public.squads;
-create trigger add_squad_owner_after_create
-  after insert on public.squads
-  for each row execute function public.add_squad_owner_as_member();
+-- Functions the app calls ----------------------------------------------------------------------------
+-- Errors are raised with these messages so the app can show the right Thai text:
+-- not_signed_in, already_in_squad, squad_not_found, invalid_name, quest_not_found, invalid_date, daily_limit
 
-create policy "Profiles are private to their owner" on public.profiles for all using (auth.uid() = id) with check (auth.uid() = id);
-create policy "Usage logs are private to their owner" on public.usage_logs for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
-create policy "Active quests are readable" on public.quests for select using (is_active);
-create policy "Squads are visible to members" on public.squads for select using (
-  public.is_squad_member(id)
-);
-create policy "Owners create squads" on public.squads for insert with check (auth.uid() = owner_id);
-create policy "Owners update squads" on public.squads for update using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
-create policy "Members see squad membership" on public.squad_members for select using (
-  public.is_squad_member(squad_id)
-);
-create policy "Users join as themselves" on public.squad_members for insert with check (auth.uid() = user_id);
-create policy "Users leave their own squads" on public.squad_members for delete using (auth.uid() = user_id);
-create policy "Completions are visible to their owner" on public.quest_completions for select using (auth.uid() = user_id);
-create policy "Users log their own completions" on public.quest_completions for insert with check (auth.uid() = user_id);
+create function public.get_my_squad(on_date date)
+returns table (id uuid, name text, invite_code text, xp integer, today_xp integer, member_count integer, is_owner boolean)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select s.id, s.name, s.invite_code, s.xp,
+    coalesce((select sum(c.xp_earned) from public.quest_completions c where c.squad_id = s.id and c.completed_on = on_date), 0)::integer,
+    (select count(*) from public.squad_members m2 where m2.squad_id = s.id)::integer,
+    s.owner_id = (select auth.uid())
+  from public.squad_members m
+  join public.squads s on s.id = m.squad_id
+  where m.user_id = (select auth.uid());
+$$;
+
+create function public.create_squad(squad_name text, on_date date)
+returns table (id uuid, name text, invite_code text, xp integer, today_xp integer, member_count integer, is_owner boolean)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  uid uuid := (select auth.uid());
+  clean_name text := btrim(squad_name);
+  code text;
+  new_id uuid;
+  alphabet constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+begin
+  if uid is null then raise exception 'not_signed_in'; end if;
+  if clean_name is null or char_length(clean_name) not between 1 and 32 then raise exception 'invalid_name'; end if;
+  if exists (select 1 from public.squad_members where user_id = uid) then raise exception 'already_in_squad'; end if;
+  loop
+    code := 'AETHER-' || (
+      select string_agg(substr(alphabet, 1 + floor(random() * 32)::int, 1), '')
+      from generate_series(1, 6)
+    );
+    exit when not exists (select 1 from public.squads s where s.invite_code = code);
+  end loop;
+  insert into public.squads (name, invite_code, owner_id) values (clean_name, code, uid) returning squads.id into new_id;
+  insert into public.squad_members (squad_id, user_id) values (new_id, uid);
+  return query select * from public.get_my_squad(on_date);
+end;
+$$;
+
+create function public.join_squad_by_code(code text, on_date date)
+returns table (id uuid, name text, invite_code text, xp integer, today_xp integer, member_count integer, is_owner boolean)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  uid uuid := (select auth.uid());
+  target uuid;
+  current_squad uuid;
+begin
+  if uid is null then raise exception 'not_signed_in'; end if;
+  select s.id into target from public.squads s where s.invite_code = upper(btrim(code));
+  if target is null then raise exception 'squad_not_found'; end if;
+  select m.squad_id into current_squad from public.squad_members m where m.user_id = uid;
+  if current_squad is not null and current_squad <> target then raise exception 'already_in_squad'; end if;
+  if current_squad is null then
+    insert into public.squad_members (squad_id, user_id) values (target, uid);
+  end if;
+  return query select * from public.get_my_squad(on_date);
+end;
+$$;
+
+create function public.leave_squad()
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  uid uuid := (select auth.uid());
+  left_squad uuid;
+begin
+  if uid is null then raise exception 'not_signed_in'; end if;
+  delete from public.squad_members where user_id = uid returning squad_id into left_squad;
+  if left_squad is not null and not exists (select 1 from public.squad_members where squad_id = left_squad) then
+    delete from public.squads where id = left_squad;
+  end if;
+end;
+$$;
+
+create function public.complete_quest(quest_id text, on_date date)
+returns table (xp_earned integer, total_xp integer, squad_bonus integer, squad_xp integer)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  uid uuid := (select auth.uid());
+  q public.quests;
+  my_squad uuid;
+  bonus integer := 0;
+  earned integer;
+  new_total integer;
+  new_squad_xp integer;
+begin
+  if uid is null then raise exception 'not_signed_in'; end if;
+  -- The phone's day may differ from the server's by the time zone, never by more.
+  if on_date not between current_date - 1 and current_date + 1 then raise exception 'invalid_date'; end if;
+  select * into q from public.quests where quests.id = complete_quest.quest_id and is_active;
+  if q.id is null then raise exception 'quest_not_found'; end if;
+  if (select count(*) from public.quest_completions c where c.user_id = uid and c.completed_on = on_date) >= 20 then
+    raise exception 'daily_limit';
+  end if;
+  select m.squad_id into my_squad from public.squad_members m where m.user_id = uid;
+  if my_squad is not null then bonus := 10; end if;
+  earned := q.xp_reward + bonus;
+  insert into public.quest_completions (user_id, quest_id, squad_id, title, xp_earned, completed_on)
+    values (uid, q.id, my_squad, q.title, earned, on_date);
+  update public.profiles p set xp = p.xp + earned where p.id = uid returning p.xp into new_total;
+  if my_squad is not null then
+    update public.squads s set xp = s.xp + earned where s.id = my_squad returning s.xp into new_squad_xp;
+  end if;
+  return query select earned, coalesce(new_total, 0), bonus, new_squad_xp;
+end;
+$$;
+
+revoke execute on function public.get_my_squad(date), public.create_squad(text, date), public.join_squad_by_code(text, date), public.leave_squad(), public.complete_quest(text, date) from public, anon;
+grant execute on function public.get_my_squad(date), public.create_squad(text, date), public.join_squad_by_code(text, date), public.leave_squad(), public.complete_quest(text, date) to authenticated;

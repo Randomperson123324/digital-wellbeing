@@ -1,0 +1,295 @@
+// Online sync for AETHER LINK. App.tsx talks to Supabase only through this file.
+// Contract: the database side is supabase/schema.sql (tables + RPCs). Dates are the phone's local
+// day as 'YYYY-MM-DD' (App.tsx getDateKey()), never the server clock.
+import { isSupabaseConfigured, supabase } from './supabase';
+
+export type RemoteSquad = {
+  id: string;
+  name: string;
+  inviteCode: string;
+  xp: number;
+  todayXp: number;
+  memberCount: number;
+  isOwner: boolean;
+};
+
+export type RemoteState = {
+  userId: string;
+  interests: string[];
+  goal: number;
+  appName: string;
+  xp: number;
+  /** Minutes logged for dateKey, or null when nothing was logged that day. */
+  usageToday: number | null;
+  /** That day's completions, oldest first. */
+  completedToday: { title: string; xp: number }[];
+  squad: RemoteSquad | null;
+};
+
+export type CompleteResult = { xpEarned: number; totalXp: number; squadBonus: number; squadXp: number | null };
+
+export type SyncErrorCode =
+  | 'not_configured' // no URL/key in .env
+  | 'anonymous_disabled' // anonymous sign-ins are switched off in the Supabase dashboard
+  | 'offline' // network failure
+  | 'not_signed_in'
+  | 'already_in_squad'
+  | 'squad_not_found'
+  | 'invalid_name'
+  | 'quest_not_found'
+  | 'invalid_date'
+  | 'daily_limit'
+  | 'unknown';
+
+export class SyncError extends Error {
+  code: SyncErrorCode;
+  constructor(code: SyncErrorCode, message?: string) {
+    super(message ?? code);
+    this.code = code;
+  }
+}
+
+/** True when .env has a URL and publishable key. */
+export const onlineAvailable = isSupabaseConfigured;
+
+// Internals -----------------------------------------------------------------------------------------
+
+const TIMEOUT_MS = 10_000;
+
+const SERVER_CODES: SyncErrorCode[] = [
+  'not_signed_in',
+  'already_in_squad',
+  'squad_not_found',
+  'invalid_name',
+  'quest_not_found',
+  'invalid_date',
+  'daily_limit',
+];
+
+const NETWORK_HINTS = ['Failed to fetch', 'Network request failed', 'fetch failed', 'NetworkError', 'Load failed'];
+
+/** Turns anything thrown or returned by Supabase (or fetch) into a SyncError. */
+function toSyncError(err: unknown): SyncError {
+  if (err instanceof SyncError) return err;
+  const e = (err ?? {}) as { message?: unknown; code?: unknown; name?: unknown };
+  const message = typeof e.message === 'string' ? e.message : String(err ?? '');
+  const code = typeof e.code === 'string' ? e.code : '';
+  const name = typeof e.name === 'string' ? e.name : '';
+
+  if (code === 'anonymous_provider_disabled' || message.includes('Anonymous sign-ins are disabled')) {
+    return new SyncError('anonymous_disabled', message);
+  }
+  if (name === 'AuthRetryableFetchError' || NETWORK_HINTS.some((hint) => message.includes(hint))) {
+    return new SyncError('offline', message);
+  }
+  for (const serverCode of SERVER_CODES) {
+    if (message.includes(serverCode)) return new SyncError(serverCode, message);
+  }
+  return new SyncError('unknown', message || 'unknown');
+}
+
+/** Rejects with an `offline` SyncError when the call takes longer than TIMEOUT_MS. */
+function withTimeout<T>(work: PromiseLike<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new SyncError('offline', 'timeout')), TIMEOUT_MS);
+  });
+  return Promise.race([Promise.resolve(work), timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+/** Runs a Supabase call ({ data, error }) with a timeout; throws SyncError on any failure. */
+async function run<R extends { data: unknown; error: unknown }>(work: PromiseLike<R>): Promise<R['data']> {
+  let result: R;
+  try {
+    result = await withTimeout(work);
+  } catch (err) {
+    throw toSyncError(err);
+  }
+  if (result.error) throw toSyncError(result.error);
+  return result.data;
+}
+
+function client() {
+  if (!supabase) throw new SyncError('not_configured');
+  return supabase;
+}
+
+/** The signed-in user's id from the saved session. Throws `not_signed_in` when there is none. */
+async function requireUserId(): Promise<string> {
+  const db = client();
+  const { session } = await run(db.auth.getSession());
+  if (!session) throw new SyncError('not_signed_in');
+  return session.user.id;
+}
+
+type SquadRow = {
+  id: string;
+  name: string;
+  invite_code: string;
+  xp: number;
+  today_xp: number;
+  member_count: number;
+  is_owner: boolean;
+};
+
+function firstRow<T>(data: unknown): T | null {
+  if (Array.isArray(data)) return (data[0] as T | undefined) ?? null;
+  return (data as T | null) ?? null;
+}
+
+function toSquad(row: SquadRow): RemoteSquad {
+  return {
+    id: row.id,
+    name: row.name,
+    inviteCode: row.invite_code,
+    xp: row.xp ?? 0,
+    todayXp: row.today_xp ?? 0,
+    memberCount: row.member_count ?? 0,
+    isOwner: Boolean(row.is_owner),
+  };
+}
+
+function requireSquad(data: unknown): RemoteSquad {
+  const row = firstRow<SquadRow>(data);
+  if (!row) throw new SyncError('unknown', 'no squad returned');
+  return toSquad(row);
+}
+
+// Public API ----------------------------------------------------------------------------------------
+
+/** Reuses a saved session or signs in anonymously. Resolves with the user id. Throws SyncError. */
+export async function signIn(): Promise<string> {
+  const db = client();
+  let session: { user: { id: string } } | null = null;
+  try {
+    ({ session } = await run(db.auth.getSession()));
+  } catch (err) {
+    // A rejected stored refresh token clears the session; fall through to a fresh anonymous sign-in.
+    if (toSyncError(err).code === 'offline') throw err;
+  }
+  if (session) return session.user.id;
+  const { user } = await run(db.auth.signInAnonymously());
+  if (!user) throw new SyncError('unknown', 'no user returned');
+  return user.id;
+}
+
+/** Everything the app needs for one day. Throws SyncError. */
+export async function loadRemote(dateKey: string): Promise<RemoteState> {
+  const db = client();
+  const userId = await requireUserId();
+
+  const [profile, usage, completions, squadRows] = await Promise.all([
+    run(
+      db
+        .from('profiles')
+        .select('interests, daily_goal_minutes, app_name, xp')
+        .eq('id', userId)
+        .maybeSingle(),
+    ),
+    run(
+      db
+        .from('usage_logs')
+        .select('minutes')
+        .eq('user_id', userId)
+        .eq('log_date', dateKey)
+        .maybeSingle(),
+    ),
+    run(
+      db
+        .from('quest_completions')
+        .select('title, xp_earned')
+        .eq('user_id', userId)
+        .eq('completed_on', dateKey)
+        .order('completed_at', { ascending: true }),
+    ),
+    run(db.rpc('get_my_squad', { on_date: dateKey })),
+  ]);
+
+  const p = profile as { interests: string[] | null; daily_goal_minutes: number; app_name: string; xp: number } | null;
+  const u = usage as { minutes: number } | null;
+  const c = (completions ?? []) as { title: string; xp_earned: number }[];
+  const squadRow = firstRow<SquadRow>(squadRows);
+
+  return {
+    userId,
+    // Defaults match the column defaults in schema.sql, in case the sign-up trigger has not run yet.
+    interests: p?.interests ?? [],
+    goal: p?.daily_goal_minutes ?? 60,
+    appName: p?.app_name ?? 'โซเชียล',
+    xp: p?.xp ?? 0,
+    usageToday: u ? u.minutes : null,
+    completedToday: c.map((row) => ({ title: row.title, xp: row.xp_earned })),
+    squad: squadRow ? toSquad(squadRow) : null,
+  };
+}
+
+/** Saves interests, daily goal and app name. Never XP. Throws SyncError. */
+export async function saveProfile(profile: { interests: string[]; goal: number; appName: string }): Promise<void> {
+  const db = client();
+  const userId = await requireUserId();
+  await run(
+    db
+      .from('profiles')
+      .update({ interests: profile.interests, daily_goal_minutes: profile.goal, app_name: profile.appName })
+      .eq('id', userId),
+  );
+}
+
+/** Upserts the day's minutes. Never call it with sample (demo) usage. Throws SyncError. */
+export async function saveUsage(dateKey: string, appName: string, minutes: number): Promise<void> {
+  const db = client();
+  const userId = await requireUserId();
+  await run(
+    db.from('usage_logs').upsert(
+      {
+        user_id: userId,
+        log_date: dateKey,
+        app_name: appName,
+        minutes,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id,log_date' },
+    ),
+  );
+}
+
+/** The server decides the XP (quest reward + 10 when in a squad). Throws SyncError. */
+export async function completeQuest(questId: string, dateKey: string): Promise<CompleteResult> {
+  const db = client();
+  await requireUserId();
+  const data = await run(db.rpc('complete_quest', { quest_id: questId, on_date: dateKey }));
+  const row = firstRow<{ xp_earned: number; total_xp: number; squad_bonus: number; squad_xp: number | null }>(data);
+  if (!row) throw new SyncError('unknown', 'no result returned');
+  return {
+    xpEarned: row.xp_earned,
+    totalXp: row.total_xp,
+    squadBonus: row.squad_bonus,
+    squadXp: row.squad_xp ?? null,
+  };
+}
+
+export async function createSquad(name: string, dateKey: string): Promise<RemoteSquad> {
+  const db = client();
+  await requireUserId();
+  return requireSquad(await run(db.rpc('create_squad', { squad_name: name, on_date: dateKey })));
+}
+
+export async function joinSquad(code: string, dateKey: string): Promise<RemoteSquad> {
+  const db = client();
+  await requireUserId();
+  return requireSquad(await run(db.rpc('join_squad_by_code', { code, on_date: dateKey })));
+}
+
+export async function leaveSquad(): Promise<void> {
+  const db = client();
+  await requireUserId();
+  await run(db.rpc('leave_squad'));
+}
+
+/** Ends the anonymous session (used when switching to demo mode is not enough, e.g. a reset). */
+export async function signOut(): Promise<void> {
+  if (!supabase) return;
+  await run(supabase.auth.signOut().then(({ error }) => ({ data: null, error })));
+}

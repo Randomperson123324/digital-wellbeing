@@ -2,7 +2,12 @@
 
 Expo + React Native MVP for making screen breaks feel like a chance to do something you enjoy.
 
-The first run asks about interests. Today’s screen uses a clearly marked 90/60-minute sample, offers a rule-based quest, and lets you edit screen time and your daily goal manually. Completing a quest adds XP and updates the local progress view. Squad creation and invite codes are local previews; accounts, friend invites, and cross-device progress need a configured Supabase project.
+The first screen offers two modes:
+
+- **เริ่มเลย (online):** the phone signs in to Supabase anonymously, with no email or password. Interests, daily screen time, finished quests and XP are saved online, and teams work across phones: create a team, share its `AETHER-XXXXXX` code, and friends join with it. The server decides XP (quest reward, plus 10 when in a team).
+- **ลองโหมดตัวอย่าง (demo):** no network at all. Sample 90/60-minute usage, a sample team and everything kept on the device.
+
+The mode can be switched later from the progress tab.
 
 ## Run on Windows
 
@@ -30,7 +35,12 @@ The tunnel URL works only while Expo is running and is public to anyone with the
 
 ## Supabase setup
 
-Create a Supabase project, copy `.env.example` to `.env`, and fill in the project URL and publishable key. Run [`supabase/schema.sql`](supabase/schema.sql) in the project’s SQL editor. The client helper is ready, but this prototype keeps profile, usage, quest, and squad state in AsyncStorage until authentication and data sync are wired into the screens. Never put a service-role key in the app.
+1. Create a Supabase project, copy `.env.example` to `.env`, and fill in the project URL and **publishable** key. Never put a service-role or secret key in the app.
+2. Run [`supabase/schema.sql`](supabase/schema.sql) in the project’s SQL editor. It creates the tables, row level security, the sign-up trigger and the functions the app calls (`create_squad`, `join_squad_by_code`, `leave_squad`, `complete_quest`, `get_my_squad`). [`supabase/finish-setup.sql`](supabase/finish-setup.sql) re-creates the last three functions and is safe to run again.
+3. In Authentication → Sign In / Providers, turn on **Allow anonymous sign-ins**. Turn on CAPTCHA before a public launch.
+4. Restart Expo after changing `.env`: `EXPO_PUBLIC_*` values are read at start.
+
+Without `.env` the app still runs, in demo mode only.
 
 ## Preview and Android builds
 

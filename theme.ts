@@ -51,10 +51,10 @@ export type Interest = 'Art' | 'Walking' | 'Reading' | 'Music' | 'Cooking' | 'Sp
 export const interests: Interest[] = ['Art', 'Walking', 'Reading', 'Music', 'Cooking', 'Sport'];
 
 export const interestLabels: Record<Interest, string> = {
-  Art: 'ศิลปะ',
+  Art: 'วาดรูป',
   Walking: 'เดินเล่น',
   Reading: 'อ่านหนังสือ',
-  Music: 'ดนตรี',
+  Music: 'เพลง',
   Cooking: 'ทำอาหาร',
-  Sport: 'ขยับร่างกาย',
+  Sport: 'ออกกำลังกาย',
 };

@@ -1,14 +1,16 @@
 /* Hallmark · shape: app screen · genre: playful · theme: Sticker (deal 2/3) · nav: three-tab native bar · signature: personalized offline quest · states: onboarding, today, quest, usage, squad, progress · sticker: sheet, Noto Sans Thai · contrast: token pairs checked · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H4 E3 S4 R4 V4 · weakest: E, screenshot review unavailable; web export bundles cleanly */
-/* Hallmark · finish-review: in-thread · source review only · screenshot render unavailable (puppeteer-core not installed) */
+/* Hallmark · copy and controls pass, system kept · web screenshots at 390 and 320 · waive 72 (40px button text spacing): owner asked to keep the look */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather } from '@expo/vector-icons';
 import { useFonts } from 'expo-font';
 import { NotoSansThai_400Regular, NotoSansThai_600SemiBold, NotoSansThai_700Bold } from '@expo-google-fonts/noto-sans-thai';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
-  Alert,
+  Animated,
+  Easing,
   Keyboard,
   Pressable,
   ScrollView,
@@ -16,14 +18,19 @@ import {
   StatusBar,
   Text,
   TextInput,
+  Platform,
   View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { interests, interestLabels, theme, type Interest } from './theme';
 import { recommendQuest, type Quest } from './quests';
+import * as sync from './lib/sync';
 
 type Tab = 'today' | 'squad' | 'progress';
+type Mode = 'demo' | 'online';
 type StoredState = {
+  /** Old installs have no mode: they load as 'demo'. */
+  mode: Mode;
   tutorialSeen: boolean;
   interests: Interest[];
   appName: string;
@@ -36,6 +43,8 @@ type StoredState = {
   completed: { title: string; xp: number }[];
   squadName: string;
   inviteCode: string;
+  /** Online only: how many people are in the real team. */
+  squadMembers: number;
 };
 
 const STORE_KEY = 'aether-link-local-state-v1';
@@ -44,9 +53,10 @@ const getDateKey = () => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 };
 const DEFAULTS: StoredState = {
+  mode: 'demo',
   tutorialSeen: false,
   interests: [],
-  appName: 'โซเชียลมีเดีย',
+  appName: 'โซเชียล',
   dateKey: getDateKey(),
   usageIsSample: true,
   goal: 60,
@@ -56,7 +66,40 @@ const DEFAULTS: StoredState = {
   completed: [],
   squadName: '',
   inviteCode: '',
+  squadMembers: 0,
 };
+
+// Online calls must never leave a spinner running: a call that hangs counts as no internet.
+const ONLINE_TIMEOUT_MS = 15000;
+function withTimeout<T>(promise: Promise<T>, ms = ONLINE_TIMEOUT_MS): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new sync.SyncError('offline', 'timeout')), ms);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); },
+    );
+  });
+}
+const errorCode = (error: unknown): sync.SyncErrorCode => (error instanceof sync.SyncError ? error.code : 'unknown');
+const connectErrorText = (code?: sync.SyncErrorCode) =>
+  code === 'offline' ? 'ไม่มีอินเทอร์เน็ต'
+    : code === 'anonymous_disabled' || code === 'not_configured' ? 'ยังต่อระบบออนไลน์ไม่ได้'
+    : 'ต่อระบบออนไลน์ไม่สำเร็จ';
+const squadErrorText = (error: unknown) => {
+  const code = errorCode(error);
+  return code === 'squad_not_found' ? 'ไม่เจอทีมนี้ ลองเช็กรหัสอีกที'
+    : code === 'already_in_squad' ? 'คุณอยู่ในทีมอื่นแล้ว'
+    : code === 'offline' ? 'ไม่มีอินเทอร์เน็ต ลองใหม่อีกครั้ง'
+    : code === 'invalid_name' ? 'ชื่อทีมนี้ใช้ไม่ได้ ลองชื่ออื่นนะ'
+    : 'ทำไม่สำเร็จ ลองใหม่อีกครั้ง';
+};
+const squadFields = (squad: sync.RemoteSquad | null) => ({
+  squadName: squad?.name ?? '',
+  inviteCode: squad?.inviteCode ?? '',
+  squadMembers: squad?.memberCount ?? 0,
+  squadXp: squad?.todayXp ?? 0,
+});
+const SAVE_FAILED = 'บันทึกออนไลน์ไม่สำเร็จ';
 
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({
@@ -67,15 +110,28 @@ export default function App() {
   const [data, setData] = useState<StoredState>(DEFAULTS);
   const [ready, setReady] = useState(false);
   const [tab, setTab] = useState<Tab>('today');
-  const [screen, setScreen] = useState<'tabs' | 'tutorial' | 'onboarding' | 'usage' | 'quest'>('tutorial');
+  const [screen, setScreen] = useState<'tabs' | 'tutorial' | 'onboarding' | 'usage' | 'quest' | 'connect'>('tutorial');
   const [selectedInterests, setSelectedInterests] = useState<Interest[]>(['Art', 'Walking']);
   const [minutesInput, setMinutesInput] = useState(String(DEFAULTS.usage));
   const [goalInput, setGoalInput] = useState(String(DEFAULTS.goal));
-  const [appInput, setAppInput] = useState('โซเชียลมีเดีย');
+  const [appInput, setAppInput] = useState('โซเชียล');
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const [squadDraft, setSquadDraft] = useState('');
   const [sampleSquad, setSampleSquad] = useState(true);
   const [activeQuest, setActiveQuest] = useState<Quest | null>(null);
+  // Shown under the field itself: Alert.alert does nothing on web.
+  const [errors, setErrors] = useState<{ interests?: string; minutes?: string; goal?: string; squad?: string; join?: string; leave?: string }>({});
+  // Online mode only.
+  const [connect, setConnect] = useState<{ status: 'loading' | 'error'; code?: sync.SyncErrorCode }>({ status: 'loading' });
+  const [joinDraft, setJoinDraft] = useState('');
+  const [squadBusy, setSquadBusy] = useState(false);
+  // One short note for the page it belongs to (e.g. an online save that failed). It goes away with the page.
+  const [notice, setNotice] = useState<{ text: string; page: string } | null>(null);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const currentPage = useRef('tutorial');
+  const session = useRef<Promise<string> | null>(null);
+  const connectAttempt = useRef(0);
 
   useEffect(() => {
     AsyncStorage.getItem(STORE_KEY)
@@ -83,13 +139,16 @@ export default function App() {
         if (!raw) return;
         const saved = JSON.parse(raw) as StoredState;
         const currentDay = saved.dateKey === getDateKey();
-        setData({ ...DEFAULTS, ...saved, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0 });
+        const mode: Mode = saved.mode === 'online' ? 'online' : 'demo';
+        setData({ ...DEFAULTS, ...saved, mode, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0 });
         setSelectedInterests(saved.interests?.length ? saved.interests : ['Art', 'Walking']);
         setGoalInput(String(saved.goal ?? DEFAULTS.goal));
         setMinutesInput(String(saved.usage ?? DEFAULTS.usage));
         setAppInput(saved.appName ?? DEFAULTS.appName);
         setScreen(saved.interests?.length ? 'tabs' : saved.tutorialSeen ? 'onboarding' : 'tutorial');
         setSampleSquad(!saved.squadName);
+        // Online: show what is saved on this phone right away, then catch up with the server quietly.
+        if (mode === 'online') refreshOnline();
       })
       .catch(() => setScreen('onboarding'))
       .finally(() => setReady(true));
@@ -101,17 +160,153 @@ export default function App() {
     }
   }, [data, ready]);
 
+  // An error belongs to the page it appeared on.
+  useEffect(() => setErrors({}), [tab, screen]);
+
+  // Page transitions: a deeper page slides in from the right, going back slides from the left,
+  // tabs slide toward the side they sit on, and everything else fades in.
+  const page = screen === 'quest' && !activeQuest ? 'tabs' : screen;
+  const pageKey = page === 'tabs' ? `tabs-${tab}` : page;
+  const previousPage = useRef(pageKey);
+  const tabOrder = ['tabs-today', 'tabs-squad', 'tabs-progress'];
+  const isDeep = (key: string) => key === 'usage' || key === 'quest';
+  const from = previousPage.current === pageKey ? 0
+    : isDeep(pageKey) ? 1
+    : isDeep(previousPage.current) && page === 'tabs' ? -1
+    : page === 'tabs' && tabOrder.includes(previousPage.current) ? Math.sign(tabOrder.indexOf(pageKey) - tabOrder.indexOf(previousPage.current))
+    : 0;
+  useEffect(() => { previousPage.current = pageKey; currentPage.current = pageKey; }, [pageKey]);
+
+  const online = data.mode === 'online';
   const quest = useMemo(() => recommendQuest(data.interests, 15), [data.interests]);
   const overGoal = data.usage > data.goal;
   const usagePercent = Math.min(data.usage / Math.max(data.goal, 1), 1);
+  // Online: the server adds 10 XP only for a real team. Demo: the sample team counts too.
+  const squadBonus = online ? (data.squadName ? 10 : 0) : data.squadName || sampleSquad ? 10 : 0;
+  const squadBonusLabel = data.squadName ? 'โบนัสทีม' : 'โบนัสทีมสมมติ';
+
+  const showNotice = (text: string, page = currentPage.current) => setNotice({ text, page });
+
+  // Signs in once and reuses it; a failed sign-in is tried again on the next call.
+  const ensureSignedIn = () => {
+    if (!session.current) {
+      session.current = withTimeout(sync.signIn()).catch((error) => {
+        session.current = null;
+        throw error;
+      });
+    }
+    return session.current;
+  };
+  function runOnline<T>(task: () => Promise<T>): Promise<T> {
+    return ensureSignedIn().then(() => withTimeout(task()));
+  }
+  // Writes never block the user: the local change stays, a failure only shows one short note.
+  const pushOnline = (task: () => Promise<unknown>) => {
+    runOnline(task).catch(() => {
+      if (dataRef.current.mode === 'online') showNotice(SAVE_FAILED);
+    });
+  };
+
+  // Remote wins, except a brand-new online profile (no interests yet) keeps this phone's profile and uploads it.
+  const applyRemote = (remote: sync.RemoteState, extra: Partial<StoredState> = {}) => {
+    const current = dataRef.current;
+    const remoteInterests = remote.interests.filter((item): item is Interest => (interests as string[]).includes(item));
+    const keepLocalProfile = !remoteInterests.length && current.interests.length > 0;
+    const today = getDateKey();
+    const merged: StoredState = {
+      ...current,
+      ...extra,
+      mode: 'online',
+      dateKey: today,
+      interests: keepLocalProfile ? current.interests : remoteInterests,
+      goal: keepLocalProfile ? current.goal : remote.goal,
+      appName: keepLocalProfile ? current.appName : remote.appName,
+      xp: remote.xp,
+      usage: remote.usageToday ?? current.usage,
+      usageIsSample: remote.usageToday === null ? current.usageIsSample : false,
+      completed: remote.completedToday,
+      ...squadFields(remote.squad),
+    };
+    setData(merged);
+    if (merged.interests.length) setSelectedInterests(merged.interests);
+    setGoalInput(String(merged.goal));
+    setMinutesInput(String(merged.usage));
+    setAppInput(merged.appName);
+    if (keepLocalProfile) pushOnline(() => sync.saveProfile({ interests: merged.interests, goal: merged.goal, appName: merged.appName }));
+    // Usage is uploaded only from บันทึกเวลา, never from here (no sample or carried-over minutes).
+    return merged;
+  };
+
+  const refreshOnline = () => {
+    runOnline(() => sync.loadRemote(getDateKey()))
+      .then((remote) => {
+        if (dataRef.current.mode === 'online') applyRemote(remote);
+      })
+      .catch(() => {
+        if (dataRef.current.mode === 'online') showNotice('ต่อออนไลน์ไม่สำเร็จ ใช้ข้อมูลในเครื่องไปก่อน');
+      });
+  };
+
+  // Full-screen sign-in: used by เริ่มเลย, ลองใหม่ and เปลี่ยนเป็นออนไลน์.
+  const connectOnline = () => {
+    const attempt = ++connectAttempt.current;
+    setConnect({ status: 'loading' });
+    setScreen('connect');
+    ensureSignedIn()
+      .then(() => withTimeout(sync.loadRemote(getDateKey())))
+      .then((remote) => {
+        if (attempt !== connectAttempt.current) return;
+        const merged = applyRemote(remote, { tutorialSeen: true });
+        setScreen(merged.interests.length ? 'tabs' : 'onboarding');
+      })
+      .catch((error) => {
+        if (attempt !== connectAttempt.current) return;
+        setConnect({ status: 'error', code: errorCode(error) });
+      });
+  };
+
+  const chooseDemoMode = (note?: string) => {
+    connectAttempt.current += 1; // a sign-in still running is ignored
+    const hasInterests = dataRef.current.interests.length > 0;
+    setData((current) => ({ ...current, mode: 'demo', tutorialSeen: true }));
+    setSampleSquad(!dataRef.current.squadName);
+    setScreen(hasInterests ? 'tabs' : 'onboarding');
+    if (note) showNotice(note, hasInterests ? `tabs-${tab}` : 'onboarding');
+  };
+
+  const startOnline = () => {
+    if (!sync.onlineAvailable) {
+      chooseDemoMode('ยังต่อระบบออนไลน์ไม่ได้ เลยใช้โหมดตัวอย่างไปก่อน');
+      return;
+    }
+    connectOnline();
+  };
+
+  const switchToOnline = () => {
+    if (!sync.onlineAvailable) {
+      showNotice('ยังต่อระบบออนไลน์ไม่ได้');
+      return;
+    }
+    connectOnline();
+  };
+
+  const switchToDemo = () => {
+    setData((current) => ({ ...current, mode: 'demo' }));
+    setSampleSquad(!data.squadName);
+    setNotice(null);
+  };
 
   const saveInterests = () => {
     if (!selectedInterests.length) {
-      Alert.alert('เลือกสิ่งที่ชอบสักอย่าง', 'เลือกความสนใจอย่างน้อยหนึ่งข้อ เพื่อแนะนำภารกิจให้ตรงกับคุณ');
+      setErrors({ interests: 'เลือกอย่างน้อย 1 อย่างนะ' });
       return;
     }
     setData((current) => ({ ...current, tutorialSeen: true, dateKey: getDateKey(), interests: selectedInterests }));
     setScreen('tabs');
+    if (online) {
+      const profile = { interests: selectedInterests, goal: data.goal, appName: data.appName };
+      pushOnline(() => sync.saveProfile(profile));
+    }
   };
 
   const skipTutorial = () => {
@@ -120,6 +315,7 @@ export default function App() {
   };
 
   const toggleInterest = (interest: Interest) => {
+    setErrors({});
     setSelectedInterests((current) => current.includes(interest)
       ? current.filter((item) => item !== interest)
       : [...current, interest]);
@@ -129,17 +325,23 @@ export default function App() {
     const minutes = Number(minutesInput);
     const goal = Number(goalInput);
     if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) {
-      Alert.alert('ตรวจสอบจำนวนนาที', 'กรอกจำนวนเต็มตั้งแต่ 0 ถึง 1,440 นาที');
+      setErrors({ minutes: 'ใส่เลขเต็ม 0 ถึง 1,440 นาทีนะ' });
       return;
     }
     if (!Number.isInteger(goal) || goal < 1 || goal > 1440) {
-      Alert.alert('ตรวจสอบเป้าหมายต่อวัน', 'กรอกจำนวนเต็มตั้งแต่ 1 ถึง 1,440 นาที');
+      setErrors({ goal: 'ใส่เลขเต็ม 1 ถึง 1,440 นาทีนะ' });
       return;
     }
     Keyboard.dismiss();
-    setData((current) => ({ ...current, dateKey: getDateKey(), usageIsSample: false, usage: minutes, goal, appName: appInput.trim() || 'โซเชียลมีเดีย' }));
+    const appName = appInput.trim() || 'โซเชียล';
+    setData((current) => ({ ...current, dateKey: getDateKey(), usageIsSample: false, usage: minutes, goal, appName }));
     setScreen('tabs');
     setTab('today');
+    if (online) {
+      const profile = { interests: data.interests, goal, appName };
+      const dateKey = getDateKey();
+      pushOnline(() => Promise.all([sync.saveProfile(profile), sync.saveUsage(dateKey, appName, minutes)]));
+    }
   };
 
   const openQuest = (nextQuest = quest) => {
@@ -149,22 +351,49 @@ export default function App() {
 
   const completeQuest = () => {
     if (!activeQuest) return;
-    const reward = activeQuest.xp + (data.squadName || sampleSquad ? 10 : 0);
+    const reward = activeQuest.xp + squadBonus;
+    // Online without a real team there is no team XP to add.
+    const teamShare = online && !data.squadName ? 0 : reward;
     setData((current) => ({
       ...current,
       xp: current.xp + reward,
-      squadXp: current.squadXp + reward,
+      squadXp: current.squadXp + teamShare,
       completed: [...current.completed, { title: activeQuest.title, xp: reward }],
     }));
     setActiveQuest(null);
     setScreen('tabs');
     setTab('progress');
+    if (online) {
+      // Shown right away, then corrected with what the server says it gave.
+      const finished = activeQuest;
+      const index = data.completed.length;
+      const dateKey = getDateKey();
+      runOnline(() => sync.completeQuest(finished.id, dateKey))
+        .then((result) => {
+          if (dataRef.current.mode !== 'online') return;
+          // result.squadXp is the team's all-time XP; today's team XP only moves by this quest.
+          const serverTeamShare = result.squadXp === null ? 0 : result.xpEarned;
+          setData((current) => ({
+            ...current,
+            xp: result.totalXp,
+            squadXp: Math.max(current.squadXp - teamShare + serverTeamShare, 0),
+            completed: current.completed.map((entry, i) => (i === index && entry.title === finished.title ? { ...entry, xp: result.xpEarned } : entry)),
+          }));
+        })
+        .catch(() => {
+          if (dataRef.current.mode === 'online') showNotice(SAVE_FAILED);
+        });
+    }
   };
 
   const createSquad = () => {
     const name = squadDraft.trim();
     if (!name) {
-      Alert.alert('ตั้งชื่อทีมของคุณ', 'ใส่ชื่อทีมก่อนสร้างทีมในตัวอย่างนี้');
+      setErrors({ squad: 'ตั้งชื่อทีมก่อนนะ' });
+      return;
+    }
+    if (online) {
+      runSquadAction(() => sync.createSquad(name, getDateKey()), 'squad', () => setSquadDraft(''));
       return;
     }
     const code = `AETHER-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
@@ -174,166 +403,240 @@ export default function App() {
     Keyboard.dismiss();
   };
 
+  // Online team actions need the server's answer (the real code), so they wait and show errors under the field.
+  const runSquadAction = (task: () => Promise<sync.RemoteSquad | null>, field: 'squad' | 'join' | 'leave', onDone?: () => void) => {
+    if (squadBusy) return;
+    setErrors({});
+    setSquadBusy(true);
+    Keyboard.dismiss();
+    runOnline(task)
+      .then((squad) => {
+        if (dataRef.current.mode !== 'online') return;
+        setData((current) => ({ ...current, ...squadFields(squad) }));
+        onDone?.();
+      })
+      .catch((error) => {
+        if (dataRef.current.mode === 'online' && currentPage.current === 'tabs-squad') setErrors({ [field]: squadErrorText(error) });
+      })
+      .finally(() => setSquadBusy(false));
+  };
+
+  const joinSquad = () => {
+    const code = joinDraft.trim().toUpperCase();
+    if (!code) {
+      setErrors({ join: 'ใส่รหัสจากเพื่อนก่อนนะ' });
+      return;
+    }
+    runSquadAction(() => sync.joinSquad(code, getDateKey()), 'join', () => setJoinDraft(''));
+  };
+
+  const leaveSquad = () => {
+    runSquadAction(() => sync.leaveSquad().then(() => null), 'leave');
+  };
+
   if (!ready || (!fontsLoaded && !fontError)) {
-    return <View style={styles.loading}><ActivityIndicator color={theme.color.accent} /><Text style={styles.loadingText}>กำลังเตรียมพื้นที่ของคุณ…</Text></View>;
+    return <View style={styles.loading}><ActivityIndicator color={theme.color.accent} /><Text style={styles.loadingText}>รอแป๊บนึงนะ…</Text></View>;
   }
 
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.safe}>
       <StatusBar barStyle="dark-content" />
+      <PageTransition key={pageKey} from={from}>
       {screen === 'tutorial' ? (
         <ScrollView contentContainerStyle={styles.onboardingWrap}>
           <Brand />
           <View style={styles.onboardingCopy}>
-            <Text style={styles.onboardingTitle}>เริ่มต้นง่าย ๆ{ '\n' }ใน 3 ขั้น</Text>
-            <Text style={styles.body}>AETHER LINK ช่วยเปลี่ยนช่วงพักจากหน้าจอให้เป็นเวลาทำสิ่งที่คุณชอบ</Text>
+            <Text style={styles.onboardingTitle}>ใช้แอปยังไง{ '\n' }แค่ 3 ขั้น</Text>
+            <Text style={styles.body}>AETHER LINK ชวนคุณพักจอ แล้วไปทำสิ่งที่ชอบ</Text>
           </View>
-          <View style={styles.noteBand}><Feather name="heart" size={19} color={theme.color.ink} /><View style={styles.flexOne}><Text style={styles.fieldLabel}>1 · เลือกสิ่งที่ชอบ</Text><Text style={styles.noteBandText}>เพื่อให้เราแนะนำภารกิจที่เหมาะกับคุณ</Text></View></View>
-          <View style={styles.noteBand}><Feather name="edit-3" size={19} color={theme.color.ink} /><View style={styles.flexOne}><Text style={styles.fieldLabel}>2 · บันทึกเวลาเอง</Text><Text style={styles.noteBandText}>ดูเวลาใช้จากโทรศัพท์แล้วกรอกในแอปได้ทุกวัน</Text></View></View>
-          <View style={styles.noteBand}><Feather name="sun" size={19} color={theme.color.ink} /><View style={styles.flexOne}><Text style={styles.fieldLabel}>3 · ทำภารกิจและสะสม XP</Text><Text style={styles.noteBandText}>ทำกิจกรรมนอกหน้าจอคนเดียวหรือชวนเพื่อน</Text></View></View>
-          <Button label={data.interests.length ? 'กลับไปใช้แอป' : 'เริ่มต้นใช้งาน'} icon="arrow-right" onPress={skipTutorial} />
-          <Pressable accessibilityRole="button" onPress={skipTutorial} style={styles.skipButton}><Text style={styles.skipText}>ข้ามบทสอน</Text></Pressable>
-          <Text style={styles.demoNote}>MVP นี้ยังไม่อ่านเวลาใช้หรือเชื่อมทีมกับอุปกรณ์อื่นโดยอัตโนมัติ</Text>
+          <View style={styles.noteBand}><Feather name="heart" size={19} color={theme.color.ink} /><View style={styles.flexOne}><Text style={styles.fieldLabel}>1. เลือกสิ่งที่ชอบ</Text><Text style={styles.noteBandText}>เราจะหาภารกิจที่เข้ากับคุณ</Text></View></View>
+          <View style={styles.noteBand}><Feather name="edit-3" size={19} color={theme.color.ink} /><View style={styles.flexOne}><Text style={styles.fieldLabel}>2. กรอกเวลาเล่นมือถือ</Text><Text style={styles.noteBandText}>ดูในมือถือว่าวันนี้เล่นไปกี่นาที แล้วมากรอกทุกวัน</Text></View></View>
+          <View style={styles.noteBand}><Feather name="sun" size={19} color={theme.color.ink} /><View style={styles.flexOne}><Text style={styles.fieldLabel}>3. ทำภารกิจ รับ XP</Text><Text style={styles.noteBandText}>ภารกิจคือเรื่องสั้น ๆ ที่ทำนอกจอ ทำเสร็จได้แต้ม XP ทำคนเดียวหรือกับเพื่อนก็ได้</Text></View></View>
+          <Button label={data.interests.length ? 'กลับไปใช้แอป' : 'เริ่มเลย'} icon="arrow-right" onPress={data.interests.length ? skipTutorial : startOnline} />
+          {!data.interests.length && <Button label="ลองโหมดตัวอย่าง" icon="smartphone" variant="secondary" onPress={() => chooseDemoMode()} />}
+          <Text style={styles.demoNote}>แอปนี้ยังดูเวลาเล่นมือถือให้เองไม่ได้ และยังต่อทีมกับเครื่องอื่นให้เองไม่ได้</Text>
+        </ScrollView>
+      ) : screen === 'connect' ? (
+        <ScrollView contentContainerStyle={styles.onboardingWrap}>
+          <Brand />
+          {connect.status === 'loading' ? (
+            <>
+              <View accessibilityLiveRegion="polite" style={styles.connectRow}>
+                <ActivityIndicator color={theme.color.accent} />
+                <Text style={styles.body}>กำลังต่อระบบออนไลน์…</Text>
+              </View>
+              <Button label="ใช้โหมดตัวอย่าง" icon="smartphone" variant="secondary" onPress={() => chooseDemoMode()} />
+            </>
+          ) : (
+            <>
+              <View style={styles.onboardingCopy}>
+                <Text accessibilityRole="alert" style={styles.screenTitle}>{connectErrorText(connect.code)}</Text>
+                <Text style={styles.body}>ลองใหม่อีกที หรือใช้โหมดตัวอย่างไปก่อนก็ได้</Text>
+              </View>
+              <Button label="ลองใหม่" icon="refresh-cw" onPress={connectOnline} />
+              <Button label="ใช้โหมดตัวอย่าง" icon="smartphone" variant="secondary" onPress={() => chooseDemoMode()} />
+            </>
+          )}
         </ScrollView>
       ) : screen === 'onboarding' ? (
         <ScrollView contentContainerStyle={styles.onboardingWrap} keyboardShouldPersistTaps="handled">
           <Brand />
           <View style={styles.onboardingCopy}>
-            <Text style={styles.onboardingTitle}>คืนเวลาให้{ '\n' }ชีวิตจริง</Text>
-            <Text style={styles.body}>เลือกกิจกรรมที่ชอบ แล้วเปลี่ยนช่วงพักจากหน้าจอให้เป็นเวลาของคุณ</Text>
+            <Text style={styles.onboardingTitle}>เลือกสิ่งที่{ '\n' }คุณชอบ</Text>
+            <Text style={styles.body}>เราจะหาภารกิจตามที่คุณชอบ เลือกได้หลายอย่าง</Text>
           </View>
-          <Text style={styles.sectionTitle}>คุณชอบทำอะไร?</Text>
-          <Text style={styles.helper}>เลือกได้มากกว่าหนึ่งอย่าง</Text>
           <View style={styles.chipWrap}>
             {interests.map((interest) => (
               <ChoiceChip key={interest} label={interestLabels[interest]} selected={selectedInterests.includes(interest)} onPress={() => toggleInterest(interest)} />
             ))}
           </View>
-          <Button label="เริ่มเลือกภารกิจ" icon="arrow-right" onPress={saveInterests} />
-          <Text style={styles.demoNote}>เวลาใช้หน้าจอเริ่มจากข้อมูลตัวอย่าง และยังไม่เชื่อมกับข้อมูลในโทรศัพท์</Text>
+          <FieldError message={errors.interests} />
+          <Button label="ดูภารกิจของฉัน" icon="arrow-right" onPress={saveInterests} />
+          <Text style={styles.demoNote}>ตอนเริ่ม เวลาเล่นจะเป็นตัวเลขสมมติ แอปยังไม่ได้ต่อกับข้อมูลในมือถือคุณ</Text>
         </ScrollView>
       ) : screen === 'usage' ? (
         <ScrollView contentContainerStyle={styles.screenContent} keyboardShouldPersistTaps="handled">
-          <BackButton label="วันนี้" onPress={() => setScreen('tabs')} />
-          <Text style={styles.screenTitle}>เวลาใช้หน้าจอ</Text>
-          <Text style={styles.body}>กรอกเวลาที่เห็นในโทรศัพท์ แอปยังอ่านเวลาใช้โซเชียลให้อัตโนมัติไม่ได้</Text>
+          <BackButton label="กลับหน้าเดิม" onPress={() => setScreen('tabs')} />
+          <Text style={styles.screenTitle}>กรอกเวลาเล่นวันนี้</Text>
+          <Text style={styles.body}>ดูเวลาในมือถือแล้วมากรอกเอง แอปยังดูเวลาเล่นโซเชียลให้เองไม่ได้</Text>
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>แอปหรือหมวดหมู่</Text>
-            <TextInput accessibilityLabel="แอปหรือหมวดหมู่" value={appInput} onChangeText={setAppInput} style={[styles.input, focusedField === 'app' && styles.inputFocused]} onFocus={() => setFocusedField('app')} onBlur={() => setFocusedField(null)} placeholder="โซเชียลมีเดีย" placeholderTextColor={theme.color.muted} maxLength={32} returnKeyType="done" />
+            <Text style={styles.fieldLabel}>วันนี้เล่นไปกี่นาที</Text>
+            <TextInput accessibilityLabel="วันนี้เล่นไปกี่นาที" value={minutesInput} onChangeText={(value) => { setErrors({}); setMinutesInput(value); }} style={[styles.input, focusedField === 'minutes' && styles.inputFocused]} onFocus={() => setFocusedField('minutes')} onBlur={() => setFocusedField(null)} keyboardType="number-pad" maxLength={4} selectTextOnFocus returnKeyType="done" />
+            <FieldError message={errors.minutes} />
           </View>
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>ใช้วันนี้ (นาที)</Text>
-            <TextInput accessibilityLabel="ใช้วันนี้ (นาที)" value={minutesInput} onChangeText={setMinutesInput} style={[styles.input, focusedField === 'minutes' && styles.inputFocused]} onFocus={() => setFocusedField('minutes')} onBlur={() => setFocusedField(null)} keyboardType="number-pad" maxLength={4} selectTextOnFocus returnKeyType="done" />
+            <Text style={styles.fieldLabel}>ตั้งไว้วันละไม่เกินกี่นาที</Text>
+            <TextInput accessibilityLabel="ตั้งไว้วันละไม่เกินกี่นาที" value={goalInput} onChangeText={(value) => { setErrors({}); setGoalInput(value); }} style={[styles.input, focusedField === 'goal' && styles.inputFocused]} onFocus={() => setFocusedField('goal')} onBlur={() => setFocusedField(null)} keyboardType="number-pad" maxLength={4} selectTextOnFocus returnKeyType="done" />
+            <FieldError message={errors.goal} />
           </View>
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>เป้าหมายต่อวัน (นาที)</Text>
-            <TextInput accessibilityLabel="เป้าหมายต่อวัน (นาที)" value={goalInput} onChangeText={setGoalInput} style={[styles.input, focusedField === 'goal' && styles.inputFocused]} onFocus={() => setFocusedField('goal')} onBlur={() => setFocusedField(null)} keyboardType="number-pad" maxLength={4} selectTextOnFocus returnKeyType="done" />
+            <Text style={styles.fieldLabel}>เล่นแอปอะไร</Text>
+            <TextInput accessibilityLabel="เล่นแอปอะไร" value={appInput} onChangeText={setAppInput} style={[styles.input, focusedField === 'app' && styles.inputFocused]} onFocus={() => setFocusedField('app')} onBlur={() => setFocusedField(null)} placeholder="โซเชียล" placeholderTextColor={theme.color.muted} maxLength={32} returnKeyType="done" />
           </View>
           <View style={styles.noteBand}>
             <Feather name="info" size={17} color={theme.color.ink} />
-            <Text style={styles.noteBandText}>ข้อมูลในตัวอย่างนี้บันทึกไว้บนอุปกรณ์เครื่องนี้</Text>
+            <Text style={styles.noteBandText}>{online ? 'เก็บไว้ในเครื่องนี้ และบันทึกออนไลน์ด้วย' : 'แอปนี้ยังเป็นแบบทดลอง ข้อมูลเก็บไว้ในเครื่องนี้'}</Text>
           </View>
-          <Button label="บันทึกเวลาใช้วันนี้" icon="check" onPress={saveUsage} />
+          <Button label="บันทึกเวลา" icon="check" onPress={saveUsage} />
         </ScrollView>
       ) : screen === 'quest' && activeQuest ? (
         <ScrollView contentContainerStyle={styles.screenContent}>
-          <BackButton label="วันนี้" onPress={() => setScreen('tabs')} />
-          <View style={styles.questHero}>
-            <Text style={styles.questNumber}>{activeQuest.duration}</Text>
-          <Text style={styles.questNumberLabel}>นาทีพักจากหน้าจอ</Text>
-          </View>
+          <BackButton label="กลับหน้าเดิม" onPress={() => setScreen('tabs')} />
           <Text style={styles.screenTitle}>{activeQuest.title}</Text>
           <Text style={styles.body}>{activeQuest.description}</Text>
+          <View style={styles.questHero}>
+            <Text style={styles.questNumber}>{activeQuest.duration}</Text>
+            <Text style={styles.questNumberLabel}>นาทีพักจอ</Text>
+          </View>
+          <Text style={styles.fieldLabel}>ก่อนเริ่ม</Text>
           <View style={styles.questSteps}>
             <Feather name="sun" size={20} color={theme.color.ink} />
             <Text style={styles.questStepText}>{activeQuest.action}</Text>
           </View>
           <View style={styles.rewardLine}>
-            <Text style={styles.rewardLabel}>รางวัลภารกิจ</Text>
-            <Text style={styles.rewardValue}>+{activeQuest.xp} XP</Text>
+            <View style={styles.flexOne}><Text style={styles.rewardLabel}>ทำเสร็จได้</Text>{squadBonus > 0 && <Text style={styles.helper}>จากภารกิจ {activeQuest.xp} XP บวก{squadBonusLabel} {squadBonus} XP</Text>}</View>
+            <Text style={styles.rewardValue}>+{activeQuest.xp + squadBonus} XP</Text>
           </View>
-          <Button label="ทำภารกิจสำเร็จ" icon="check-circle" onPress={completeQuest} />
-          <Text style={styles.demoNote}>ภารกิจเลือกตามความสนใจและเวลาว่างของคุณ</Text>
+          <Text style={styles.helper}>ไปทำให้เสร็จก่อน แล้วค่อยกลับมากดปุ่มนี้</Text>
+          <Button label="ทำเสร็จแล้ว" icon="check-circle" onPress={completeQuest} />
+          <Text style={styles.demoNote}>เราเลือกภารกิจนี้จากสิ่งที่คุณชอบและเวลาที่คุณมี</Text>
         </ScrollView>
       ) : (
-        <>
-          <ScrollView contentContainerStyle={styles.screenContent} showsVerticalScrollIndicator={false}>
-            <Brand />
+          /* key: each tab opens at its own top, not at the last tab's scroll position */
+          <ScrollView key={tab} contentContainerStyle={styles.screenContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <Brand onHelp={() => setScreen('tutorial')} />
             {tab === 'today' && (
               <>
-                <View style={styles.greetingRow}>
-                  <View style={styles.flexOne}>
-                    <Text style={styles.screenTitle}>พักหน้าจอ{ '\n' }ไปทำสิ่งที่ชอบ</Text>
-                    <Text style={styles.body}>พักจากการเลื่อนหน้าจอ แล้วทำกิจกรรมที่ชอบสักอย่าง</Text>
-                  </View>
-                  <View style={styles.samplePill}><Text style={styles.sampleText}>{data.usageIsSample ? 'ข้อมูลตัวอย่าง' : 'บันทึกเอง'}</Text></View>
+                <View>
+                  <Text style={styles.screenTitle}>วันนี้พักจอกัน</Text>
+                  <Text style={styles.body}>ดูว่าเล่นไปกี่นาที แล้วพักด้วยภารกิจสั้น ๆ</Text>
                 </View>
-                <Pressable accessibilityRole="button" onPress={() => setScreen('tutorial')} style={styles.inlineAction}><Feather name="help-circle" size={16} color={theme.color.ink} /><Text style={styles.inlineActionText}>วิธีใช้ AETHER LINK</Text></Pressable>
 
                 <View style={styles.usagePanel}>
+                  <View style={styles.squadPanelTop}><Text style={[styles.cardLabel, styles.flexShrink]}>วันนี้เล่น{data.appName}ไป</Text><View style={styles.samplePill}><Text style={styles.sampleText}>{data.usageIsSample ? 'ตัวเลขสมมติ' : 'คุณกรอกเอง'}</Text></View></View>
                   <View style={styles.usageTop}>
-                    <View><Text style={styles.cardLabel}>{data.appName} วันนี้</Text><Text style={styles.usageFigure}>{data.usage}<Text style={styles.usageUnit}> นาที</Text></Text></View>
+                    <View><Text style={styles.usageFigure}>{data.usage}<Text style={styles.usageUnit}> นาที</Text></Text></View>
                     <View style={[styles.statusPill, overGoal ? styles.statusOver : styles.statusOk]}>
-                      <Text style={[styles.statusText, overGoal ? styles.statusOverText : styles.statusOkText]}>{overGoal ? 'เกินเป้าหมายแล้ว' : 'ยังไม่เกินเป้าหมาย'}</Text>
+                      <Text style={[styles.statusText, overGoal ? styles.statusOverText : styles.statusOkText]}>{overGoal ? 'เล่นเกินแล้ว' : 'ยังไม่เกิน'}</Text>
                     </View>
                   </View>
                   <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.max(usagePercent * 100, 3)}%`, backgroundColor: overGoal ? theme.color.accent : theme.color.accentAlt }]} /></View>
-                  <Text style={styles.goalLine}>เป้าหมายวันนี้ {data.goal} นาที</Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel="บันทึกเวลาใช้และแก้ไขเป้าหมาย" onFocus={() => setFocusedField('update')} onBlur={() => setFocusedField(null)} onPress={() => { setMinutesInput(String(data.usage)); setGoalInput(String(data.goal)); setScreen('usage'); }} style={({ pressed }) => [styles.textAction, pressed && styles.pressed, focusedField === 'update' && styles.focused]}>
-                    <Feather name="edit-2" size={15} color={theme.color.ink} /><Text style={styles.textActionLabel}>แก้ไขเวลาใช้</Text><Feather name="arrow-up-right" size={15} color={theme.color.ink} />
-                  </Pressable>
+                  <Text style={styles.goalLine}>ตั้งไว้ไม่เกิน {data.goal} นาที</Text>
+                  <Button label="แก้เวลา" icon="edit-2" variant="secondary" onPress={() => { setErrors({}); setMinutesInput(String(data.usage)); setGoalInput(String(data.goal)); setScreen('usage'); }} />
                 </View>
 
-                {overGoal && (
-                  <View style={styles.breakBanner}>
-                    <View style={styles.breakIcon}><Feather name="wind" size={20} color={theme.color.ink} /></View>
-                    <View style={styles.flexOne}><Text style={styles.breakTitle}>ถึงเวลาออกไปทำสิ่งที่ชอบ</Text><Text style={styles.breakBody}>เลือกภารกิจสั้น ๆ สัก 15 นาที</Text></View>
-                  </View>
-                )}
-
-                <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>ภารกิจที่เหมาะกับคุณ</Text><Text style={styles.interestTag}>{interestLabels[quest.interest]}</Text></View>
-                <Pressable accessibilityRole="button" accessibilityLabel={`เปิดภารกิจ: ${quest.title}`} onFocus={() => setFocusedField('quest')} onBlur={() => setFocusedField(null)} onPress={() => openQuest()} style={({ pressed }) => [styles.questCard, pressed && styles.pressed, focusedField === 'quest' && styles.focused]}>
-                  <View style={styles.questCardTop}><View style={styles.questMark}><Feather name="target" size={21} color={theme.color.ink} /></View><Text style={styles.questDuration}>{quest.duration} min</Text></View>
+                <View style={styles.sectionHeader}><Text style={[styles.sectionTitle, styles.flexShrink]}>{overGoal ? 'ถึงเวลาพักแล้ว' : 'ภารกิจสำหรับคุณ'}</Text><Text style={styles.interestTag}>{interestLabels[quest.interest]}</Text></View>
+                <Pressable accessibilityRole="button" accessibilityLabel={`ดูภารกิจ ${quest.title}`} onFocus={() => setFocusedField('quest')} onBlur={() => setFocusedField(null)} onPress={() => openQuest()} style={({ pressed }) => [styles.questCard, pressed && styles.pressed, focusedField === 'quest' && styles.focused]}>
+                  <View style={styles.questCardTop}><View style={styles.questMark}><Feather name="target" size={21} color={theme.color.ink} /></View><Text style={styles.questDuration}>{quest.duration} นาที</Text></View>
                   <Text style={styles.questCardTitle}>{quest.title}</Text>
                   <Text style={styles.questCardBody}>{quest.description}</Text>
-                  <View style={styles.questCardBottom}><Text style={styles.xpText}>+{quest.xp} XP</Text><View style={styles.roundArrow}><Feather name="arrow-up-right" size={17} color={theme.color.white} /></View></View>
+                  <View style={styles.questCardBottom}><Text style={styles.xpText}>+{quest.xp + squadBonus} XP</Text><View style={styles.cardAction}><Text style={styles.cardActionText}>ดูภารกิจ</Text><Feather name="chevron-right" size={16} color={theme.color.white} /></View></View>
                 </Pressable>
 
-                <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>ชวนเพื่อนมาด้วยกัน</Text><Pressable accessibilityRole="button" onFocus={() => setFocusedField('squadTab')} onBlur={() => setFocusedField(null)} onPress={() => setTab('squad')} style={({ pressed }) => [styles.inlineAction, pressed && styles.pressed, focusedField === 'squadTab' && styles.focused]}><Text style={styles.inlineActionText}>ดูทีม</Text><Feather name="arrow-right" size={15} color={theme.color.ink} /></Pressable></View>
                 <Pressable accessibilityRole="button" onFocus={() => setFocusedField('teaser')} onBlur={() => setFocusedField(null)} onPress={() => setTab('squad')} style={({ pressed }) => [styles.squadTeaser, pressed && styles.pressed, focusedField === 'teaser' && styles.focused]}>
                   <View style={styles.avatarStack}><View style={[styles.avatar, styles.avatarInk]}><Text style={styles.avatarInitial}>Y</Text></View><View style={[styles.avatar, styles.avatarPink]}><Text style={styles.avatarInitial}>+</Text></View></View>
-                  <View style={styles.flexOne}><Text style={styles.teaserTitle}>ทำภารกิจไปด้วยกัน</Text><Text style={styles.teaserBody}>สร้างทีมแล้วชวนเพื่อนมาเริ่มด้วยกัน</Text></View><Feather name="chevron-right" size={18} color={theme.color.inkSoft} />
+                  <View style={styles.flexOne}><Text style={styles.teaserTitle}>{data.squadName ? 'ดูทีมของคุณ' : 'สร้างทีม'}</Text><Text style={styles.teaserBody}>ชวนเพื่อนมาทำภารกิจด้วยกัน</Text></View><Feather name="chevron-right" size={18} color={theme.color.inkSoft} />
                 </Pressable>
               </>
             )}
 
             {tab === 'squad' && (
               <>
-                <Text style={styles.screenTitle}>ทำด้วยกันสนุกกว่า</Text>
-                <Text style={styles.body}>ชวนเพื่อนมาพักจากหน้าจอ แล้วทำกิจกรรมด้วยกัน</Text>
+                <Text style={styles.screenTitle}>{data.squadName ? 'ทำภารกิจกับทีม' : 'สร้างทีม'}</Text>
+                <Text style={styles.body}>{data.squadName ? 'ดูรหัสชวนเพื่อน แล้วทำภารกิจด้วยกัน' : online ? 'ตั้งชื่อทีม หรือใส่รหัสจากเพื่อน' : 'ตั้งชื่อทีม แล้วทำภารกิจกับเพื่อน'}</Text>
+                {!data.squadName && (
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.fieldLabel}>ชื่อทีม</Text>
+                    <TextInput accessibilityLabel="ชื่อทีม" style={[styles.input, focusedField === 'squad' && styles.inputFocused]} onFocus={() => setFocusedField('squad')} onBlur={() => setFocusedField(null)} value={squadDraft} onChangeText={(value) => { setErrors({}); setSquadDraft(value); }} onSubmitEditing={createSquad} placeholder="ตั้งชื่อทีม" placeholderTextColor={theme.color.muted} maxLength={32} returnKeyType="done" />
+                    <FieldError message={errors.squad} />
+                    <Button label="สร้างทีม" icon="users" onPress={createSquad} disabled={squadBusy} />
+                    <Text style={styles.helper}>{online ? 'สร้างทีมแล้วจะได้รหัสไว้ชวนเพื่อน' : 'แอปนี้ยังเป็นแบบทดลอง ข้อมูลทีมเก็บไว้ในเครื่องนี้'}</Text>
+                  </View>
+                )}
+                {online && !data.squadName && (
+                  <View style={[styles.fieldGroup, styles.joinBox]}>
+                    <Text style={styles.fieldLabel}>มีรหัสจากเพื่อนไหม</Text>
+                    <TextInput accessibilityLabel="มีรหัสจากเพื่อนไหม" style={[styles.input, focusedField === 'join' && styles.inputFocused]} onFocus={() => setFocusedField('join')} onBlur={() => setFocusedField(null)} value={joinDraft} onChangeText={(value) => { setErrors({}); setJoinDraft(value); }} onSubmitEditing={joinSquad} placeholder="AETHER-XXXXXX" placeholderTextColor={theme.color.muted} autoCapitalize="characters" autoCorrect={false} maxLength={20} returnKeyType="done" />
+                    <FieldError message={errors.join} />
+                    <Button label="เข้าร่วมทีม" icon="log-in" variant="secondary" onPress={joinSquad} disabled={squadBusy} />
+                  </View>
+                )}
+                {/* Online has no sample team: the panel shows only a real team. */}
+                {(!online || Boolean(data.squadName)) && (
                 <View style={styles.squadPanel}>
-                  <View style={styles.squadPanelTop}><Text style={styles.cardLabel}>{data.squadName ? 'ทีมของคุณ' : 'ตัวอย่างทีม'}</Text><View style={styles.samplePill}><Text style={styles.sampleText}>{data.squadName ? 'ในอุปกรณ์นี้' : 'ทีมตัวอย่าง'}</Text></View></View>
-                  <Text style={styles.squadName}>{data.squadName || 'ทีมพักหน้าจอ'}</Text>
-                  <View style={styles.membersRow}><View style={[styles.avatar, styles.avatarInk]}><Text style={styles.avatarInitial}>Y</Text></View><View style={[styles.avatar, styles.avatarPink]}><Text style={styles.avatarInitial}>+</Text></View><Text style={styles.memberLabel}>{data.squadName ? 'คุณ' : 'คุณและเพื่อน'}</Text></View>
+                  <View style={styles.squadPanelTop}><Text style={styles.cardLabel}>{data.squadName ? 'ทีมของคุณ' : 'ทีมสมมติ'}</Text><View style={styles.samplePill}><Text style={styles.sampleText}>{online ? 'ออนไลน์' : data.squadName ? 'อยู่ในเครื่องนี้' : 'ยังไม่ใช่ทีมจริง'}</Text></View></View>
+                  <Text style={styles.squadName}>{data.squadName || 'แก๊งพักจอ'}</Text>
+                  <View style={styles.membersRow}><View style={[styles.avatar, styles.avatarInk]}><Text style={styles.avatarInitial}>Y</Text></View><View style={[styles.avatar, styles.avatarPink]}><Text style={styles.avatarInitial}>+</Text></View><Text style={styles.memberLabel}>{online ? `สมาชิก ${data.squadMembers} คน` : data.squadName ? 'คุณ' : 'คุณกับเพื่อน'}</Text></View>
+                  {online && <Text style={styles.teaserBody}>วันนี้ทีมได้ {data.squadXp} XP</Text>}
+                  {Boolean(data.inviteCode) && (
+                    <>
+                      <View style={styles.squadRule} />
+                      <Text style={styles.cardLabel}>รหัสชวนเพื่อน</Text>
+                      <Text selectable style={styles.squadQuestTitle}>{data.inviteCode}</Text>
+                      <Text style={styles.teaserBody}>{online ? 'ส่งรหัสนี้ให้เพื่อน แล้วเพื่อนจะเข้าทีมได้' : 'แอปทดลองนี้ยังต่อกับเครื่องอื่นไม่ได้'}</Text>
+                    </>
+                  )}
                   <View style={styles.squadRule} />
                   <Text style={styles.cardLabel}>ภารกิจของทีม</Text>
                   <Text style={styles.squadQuestTitle}>{quest.title}</Text>
-                  <Text style={styles.teaserBody}>ทำด้วยกัน แล้วบันทึก XP ของทีม</Text>
-                  <Button label="ดูภารกิจของทีม" icon="arrow-right" onPress={() => openQuest()} compact />
+                  <Text style={styles.teaserBody}>ทำด้วยกัน แล้วเก็บ XP เข้าทีม</Text>
+                  <Button label="ดูภารกิจนี้" icon="arrow-right" onPress={() => openQuest()} variant={data.squadName ? 'primary' : 'secondary'} />
+                  {online && (
+                    <>
+                      <Button label="ออกจากทีม" icon="log-out" variant="secondary" onPress={leaveSquad} disabled={squadBusy} />
+                      <FieldError message={errors.leave} />
+                    </>
+                  )}
                 </View>
-                <Text style={styles.sectionTitle}>สร้างทีมของคุณ</Text>
-                <Text style={styles.helper}>ข้อมูลทีมในตัวอย่างนี้บันทึกไว้บนอุปกรณ์นี้</Text>
-                <TextInput accessibilityLabel="ชื่อทีม" style={[styles.input, focusedField === 'squad' && styles.inputFocused]} onFocus={() => setFocusedField('squad')} onBlur={() => setFocusedField(null)} value={squadDraft} onChangeText={setSquadDraft} placeholder="ตั้งชื่อทีม" placeholderTextColor={theme.color.muted} maxLength={32} returnKeyType="done" />
-                <Button label="สร้างทีม" icon="users" onPress={createSquad} compact />
-                {Boolean(data.inviteCode) && <Pressable accessibilityRole="button" onFocus={() => setFocusedField('invite')} onBlur={() => setFocusedField(null)} onPress={() => Alert.alert('รหัสเชิญ', `${data.inviteCode}\n\nตัวอย่างนี้ยังเชื่อมต่อกับอุปกรณ์อื่นไม่ได้`)} style={({ pressed }) => [styles.inviteButton, pressed && styles.pressed, focusedField === 'invite' && styles.focused]}><Feather name="share-2" size={17} color={theme.color.ink} /><Text style={styles.inviteText}>แสดงรหัสเชิญ</Text></Pressable>}
+                )}
               </>
             )}
 
             {tab === 'progress' && (
               <>
-                <Text style={styles.screenTitle}>ความก้าวหน้าของคุณ</Text>
-                <Text style={styles.body}>ทุกภารกิจคือเวลาที่คุณเลือกใช้ไปกับสิ่งที่ชอบ</Text>
+                <Text style={styles.screenTitle}>ดูผลงานของคุณ</Text>
+                <Text style={styles.body}>ดู XP ที่ได้ และภารกิจที่ทำเสร็จแล้ว</Text>
                 <View style={styles.xpPanel}>
                   <View><Text style={[styles.cardLabel, styles.xpPanelLabel]}>XP ของคุณ</Text><Text style={styles.xpFigure}>{data.xp}</Text></View>
                   <View style={styles.xpBadge}><Feather name="award" size={24} color={theme.color.ink} /></View>
@@ -343,30 +646,67 @@ export default function App() {
                   <View style={styles.statRule} />
                   <View style={styles.statBlock}><Text style={styles.statValue}>{data.squadXp}</Text><Text style={styles.statLabel}>XP ของทีมวันนี้</Text></View>
                 </View>
-                <Text style={styles.sectionTitle}>บันทึกภารกิจ</Text>
+                <Text style={styles.sectionTitle}>ทำอะไรไปแล้วบ้าง</Text>
                 {data.completed.length ? [...data.completed].reverse().map((entry, index) => (
                   <View key={`${entry.title}-${index}`} style={styles.logRow}><View style={styles.logCheck}><Feather name="check" size={15} color={theme.color.ink} /></View><Text style={styles.logTitle}>{entry.title}</Text><Text style={styles.logXP}>+{entry.xp} XP</Text></View>
                 )) : (
-                  <View style={styles.emptyState}><View style={styles.emptyMark}><Feather name="sun" size={22} color={theme.color.ink} /></View><Text style={styles.emptyTitle}>ภารกิจแรกของคุณรออยู่</Text><Text style={styles.body}>เลือกสิ่งที่ชอบ แล้วลองใช้เวลากับมันสักนิด</Text><Button label="เลือกภารกิจ" icon="arrow-right" onPress={() => { setTab('today'); openQuest(); }} compact /></View>
+                  <View style={styles.emptyState}><View style={styles.emptyMark}><Feather name="sun" size={22} color={theme.color.ink} /></View><Text style={styles.emptyTitle}>ภารกิจแรกรอคุณอยู่</Text><Text style={styles.body}>ลองไปทำสิ่งที่ชอบสักพักดูสิ</Text><Button label="ดูภารกิจเลย" icon="arrow-right" onPress={() => { setTab('today'); openQuest(); }} compact /></View>
                 )}
-                <View style={styles.noteBand}><Feather name="smartphone" size={17} color={theme.color.ink} /><Text style={styles.noteBandText}>ความก้าวหน้าบันทึกไว้บนอุปกรณ์นี้</Text></View>
+                <View style={styles.noteBand}><Feather name={online ? 'cloud' : 'smartphone'} size={17} color={theme.color.ink} /><Text style={styles.noteBandText}>{online ? 'ผลงานของคุณบันทึกออนไลน์ด้วย' : 'ผลงานของคุณเก็บไว้ในเครื่องนี้'}</Text></View>
+                <View style={styles.modeRow}>
+                  <Text style={styles.helper}>ตอนนี้ใช้</Text>
+                  <View style={styles.samplePill}><Text style={styles.sampleText}>{online ? 'ออนไลน์' : 'โหมดตัวอย่าง'}</Text></View>
+                </View>
+                <Button label={online ? 'เปลี่ยนเป็นโหมดตัวอย่าง' : 'เปลี่ยนเป็นออนไลน์'} icon={online ? 'smartphone' : 'wifi'} variant="secondary" onPress={online ? switchToDemo : switchToOnline} />
               </>
             )}
           </ScrollView>
+      )}
+      </PageTransition>
+      {notice && notice.page === pageKey && (
+        <View accessibilityLiveRegion="polite" style={styles.noticeBar}>
+          <Feather name="wifi-off" size={16} color={theme.color.ink} />
+          <Text style={styles.noteBandText}>{notice.text}</Text>
+        </View>
+      )}
+      {page === 'tabs' && (
           <View accessibilityRole="tabbar" accessibilityLabel="เมนูหลัก" style={styles.tabBar}>
             <TabButton label="วันนี้" icon="sun" selected={tab === 'today'} onPress={() => setTab('today')} />
             <TabButton label="ทีม" icon="users" selected={tab === 'squad'} onPress={() => setTab('squad')} />
-            <TabButton label="ความก้าวหน้า" icon="activity" selected={tab === 'progress'} onPress={() => setTab('progress')} />
+            <TabButton label="ผลงาน" icon="activity" selected={tab === 'progress'} onPress={() => setTab('progress')} />
           </View>
-        </>
       )}
       </SafeAreaView>
     </SafeAreaProvider>
-  );
+  );  
 }
 
-function Brand() {
-  return <View style={styles.brand}><View style={styles.brandMark}><Feather name="link-2" size={17} color={theme.color.ink} /></View><Text style={styles.brandName}>AETHER LINK</Text><Text style={styles.brandNote}>เวลาเป็นของคุณ</Text></View>;
+function PageTransition({ from: fromProp, children }: { from: number; children: ReactNode }) {
+  // Read once: later re-renders of the same page must not change the direction mid-animation.
+  const [from] = useState(fromProp);
+  const [progress] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    let cancelled = false;
+    const run = (reduceMotion: boolean) => {
+      if (cancelled) return;
+      if (reduceMotion) { progress.setValue(1); return; }
+      Animated.timing(progress, { toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: Platform.OS !== 'web' }).start();
+    };
+    AccessibilityInfo.isReduceMotionEnabled().then(run).catch(() => run(true));
+    return () => { cancelled = true; progress.stopAnimation(); };
+  }, [progress]);
+  const shift = progress.interpolate({ inputRange: [0, 1], outputRange: [from === 0 ? 10 : from * 28, 0] });
+  const transform = from === 0 ? [{ translateY: shift }] : [{ translateX: shift }];
+  return <Animated.View style={[styles.page, { opacity: progress, transform }]}>{children}</Animated.View>;
+}
+
+function Brand({ onHelp }: { onHelp?: () => void }) {
+  const [focused, setFocused] = useState(false);
+  return <View style={styles.brand}><View style={styles.brandMark}><Feather name="link-2" size={17} color={theme.color.ink} /></View><Text style={styles.brandName}>AETHER LINK</Text>{onHelp ? <Pressable accessibilityRole="button" onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onHelp} style={({ pressed }) => [styles.helpButton, pressed && styles.pressed, focused && styles.focused]}><Feather name="help-circle" size={16} color={theme.color.ink} /><Text style={styles.helpText}>ดูวิธีใช้</Text></Pressable> : <Text style={styles.brandNote}>เวลาเป็นของคุณ</Text>}</View>;
+}
+
+function FieldError({ message }: { message?: string }) {
+  return message ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.fieldError}>{message}</Text> : null;
 }
 
 function ChoiceChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
@@ -374,9 +714,10 @@ function ChoiceChip({ label, selected, onPress }: { label: string; selected: boo
   return <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: selected }} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.choiceChip, selected && styles.choiceChipSelected, pressed && styles.pressed, focused && styles.focused]}><Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>{label}</Text>{selected && <Feather name="check" size={15} color={theme.color.white} />}</Pressable>;
 }
 
-function Button({ label, icon, onPress, compact = false, disabled = false }: { label: string; icon: keyof typeof Feather.glyphMap; onPress: () => void; compact?: boolean; disabled?: boolean }) {
+function Button({ label, icon, onPress, compact = false, disabled = false, variant = 'primary' }: { label: string; icon: keyof typeof Feather.glyphMap; onPress: () => void; compact?: boolean; disabled?: boolean; variant?: 'primary' | 'secondary' }) {
   const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} hitSlop={{ top: 2, bottom: 2 }} onPress={onPress} style={({ pressed }) => [styles.primaryButton, compact && styles.primaryButtonCompact, pressed && styles.buttonPressed, focused && styles.buttonFocused, disabled && styles.buttonDisabled]}><Text style={styles.primaryText}>{label}</Text><Feather name={icon} size={18} color={theme.color.white} /></Pressable>;
+  const secondary = variant === 'secondary';
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} hitSlop={{ top: 2, bottom: 2 }} onPress={onPress} style={({ pressed }) => [styles.primaryButton, compact && styles.primaryButtonCompact, secondary && styles.secondaryButton, pressed && styles.buttonPressed, focused && styles.buttonFocused, disabled && styles.buttonDisabled]}><Text style={[styles.primaryText, secondary && styles.secondaryText]}>{label}</Text><Feather name={icon} size={18} color={secondary ? theme.color.ink : theme.color.white} /></Pressable>;
 }
 
 function BackButton({ label, onPress }: { label: string; onPress: () => void }) {
@@ -391,12 +732,11 @@ function TabButton({ label, icon, selected, onPress }: { label: string; icon: ke
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: theme.color.paper },
+  page: { flex: 1 },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: theme.space.md, backgroundColor: theme.color.paper },
   loadingText: { color: theme.color.inkSoft, fontSize: 16, fontFamily: theme.font.body },
   screenContent: { width: '100%', maxWidth: 520, alignSelf: 'center', paddingHorizontal: theme.space.lg, paddingTop: theme.space.md, paddingBottom: theme.space.xl, gap: theme.space.md },
   onboardingWrap: { width: '100%', maxWidth: 520, alignSelf: 'center', flexGrow: 1, justifyContent: 'center', paddingHorizontal: theme.space.lg, paddingTop: theme.space.xl, paddingBottom: theme.space.xl, gap: theme.space.md },
-  skipButton: { minHeight: 42, alignItems: 'center', justifyContent: 'center', alignSelf: 'center', paddingHorizontal: theme.space.md },
-  skipText: { color: theme.color.inkSoft, fontSize: 14, fontFamily: theme.font.medium, textDecorationLine: 'underline' },
   brand: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, marginBottom: theme.space.md },
   brandMark: { width: 34, height: 34, borderRadius: 12, backgroundColor: theme.color.accentAlt, alignItems: 'center', justifyContent: 'center', borderColor: theme.color.white, borderWidth: 3, shadowColor: theme.color.ink, shadowOffset: theme.shadow.offset, shadowOpacity: theme.shadow.opacity, shadowRadius: theme.shadow.radius, elevation: theme.shadow.elevation },
   brandName: { color: theme.color.ink, fontSize: 15, fontFamily: theme.font.display, textTransform: 'uppercase', letterSpacing: 0.3 },
@@ -421,7 +761,6 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.82 },
   focused: { outlineColor: theme.color.focus, outlineWidth: 2 },
   demoNote: { color: theme.color.muted, fontSize: 13, lineHeight: 19, textAlign: 'center', paddingHorizontal: theme.space.sm, paddingTop: theme.space.sm, fontFamily: theme.font.body },
-  greetingRow: { flexDirection: 'row', alignItems: 'flex-start', gap: theme.space.sm, paddingTop: theme.space.sm, paddingBottom: theme.space.xs },
   flexOne: { flex: 1, minWidth: 0, gap: 4 },
   samplePill: { alignSelf: 'flex-start', borderRadius: theme.radius.control, backgroundColor: theme.color.accentAlt, paddingHorizontal: 10, paddingVertical: 6 },
   sampleText: { color: theme.color.ink, fontSize: 12, fontFamily: theme.font.strong },
@@ -439,12 +778,6 @@ const styles = StyleSheet.create({
   progressTrack: { height: 10, borderRadius: 8, backgroundColor: theme.color.paperAlt, overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: 8 },
   goalLine: { color: theme.color.inkSoft, fontSize: 14, fontFamily: theme.font.body },
-  textAction: { minHeight: 44, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 8, borderRadius: theme.radius.field },
-  textActionLabel: { color: theme.color.ink, fontFamily: theme.font.medium, fontSize: 14 },
-  breakBanner: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, padding: theme.space.md, borderRadius: theme.radius.card, backgroundColor: theme.color.accentAlt },
-  breakIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: theme.color.paperLift },
-  breakTitle: { color: theme.color.ink, fontSize: 16, lineHeight: 21, fontFamily: theme.font.strong },
-  breakBody: { color: theme.color.inkSoft, fontSize: 14, lineHeight: 20, fontFamily: theme.font.body },
   sectionHeader: { minHeight: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.sm, marginTop: theme.space.sm },
   interestTag: { color: theme.color.ink, backgroundColor: theme.color.accentAlt, paddingHorizontal: 11, paddingVertical: 6, borderRadius: theme.radius.control, fontSize: 13, fontFamily: theme.font.strong },
   questCard: { padding: theme.space.md, borderRadius: theme.radius.card, borderWidth: 5, borderColor: theme.color.white, backgroundColor: theme.color.accentPale, shadowColor: theme.color.ink, shadowOffset: theme.shadow.offset, shadowOpacity: theme.shadow.opacity, shadowRadius: theme.shadow.radius, elevation: theme.shadow.elevation },
@@ -455,9 +788,6 @@ const styles = StyleSheet.create({
   questCardBody: { color: theme.color.inkSoft, fontSize: 15, lineHeight: 22, marginTop: 4, fontFamily: theme.font.body },
   questCardBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: theme.space.md },
   xpText: { color: theme.color.accentDeep, fontSize: 15, fontFamily: theme.font.strong },
-  roundArrow: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.color.ink },
-  inlineAction: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, borderRadius: theme.radius.field },
-  inlineActionText: { color: theme.color.ink, fontSize: 14, fontFamily: theme.font.medium },
   squadTeaser: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, padding: theme.space.sm, borderBottomWidth: 1, borderBottomColor: theme.color.rule },
   avatarStack: { flexDirection: 'row', alignItems: 'center' },
   avatar: { width: 36, height: 36, borderRadius: 18, borderColor: theme.color.paper, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
@@ -485,7 +815,7 @@ const styles = StyleSheet.create({
   questNumberLabel: { color: theme.color.ink, fontSize: 14, fontFamily: theme.font.medium },
   questSteps: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, padding: theme.space.md, borderBottomWidth: 1, borderBottomColor: theme.color.rule },
   questStepText: { flex: 1, color: theme.color.inkSoft, fontSize: 15, lineHeight: 22, fontFamily: theme.font.body },
-  rewardLine: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: theme.color.rule, marginBottom: theme.space.sm },
+  rewardLine: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.sm, paddingVertical: theme.space.xs,borderBottomWidth: 1, borderBottomColor: theme.color.rule, marginBottom: theme.space.sm },
   rewardLabel: { color: theme.color.inkSoft, fontSize: 15, fontFamily: theme.font.body },
   rewardValue: { color: theme.color.ink, fontSize: 18, fontFamily: theme.font.strong },
   squadPanel: { padding: theme.space.md, borderRadius: theme.radius.card, backgroundColor: theme.color.accentAlt, gap: theme.space.sm, marginTop: theme.space.lg },
@@ -495,8 +825,6 @@ const styles = StyleSheet.create({
   memberLabel: { color: theme.color.inkSoft, fontSize: 14, fontFamily: theme.font.medium, marginLeft: 4 },
   squadRule: { height: 1, backgroundColor: theme.color.ink, opacity: 0.2, marginVertical: theme.space.xs },
   squadQuestTitle: { color: theme.color.ink, fontSize: 19, lineHeight: 25, fontFamily: theme.font.strong },
-  inviteButton: { minHeight: 44, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: theme.space.xs, paddingHorizontal: theme.space.sm, borderRadius: theme.radius.field },
-  inviteText: { color: theme.color.ink, fontSize: 14, fontFamily: theme.font.medium },
   xpPanel: { minHeight: 150, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: theme.space.lg, borderRadius: theme.radius.card, borderWidth: 5, borderColor: theme.color.white, backgroundColor: theme.color.accentDeep, shadowColor: theme.color.ink, shadowOffset: theme.shadow.offset, shadowOpacity: theme.shadow.opacity, shadowRadius: theme.shadow.radius, elevation: theme.shadow.elevation, marginTop: theme.space.lg },
   xpPanelLabel: { color: theme.color.white },
   xpFigure: { color: theme.color.white, fontSize: 58, lineHeight: 66, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
@@ -513,4 +841,16 @@ const styles = StyleSheet.create({
   emptyState: { alignItems: 'flex-start', gap: theme.space.sm, paddingVertical: theme.space.lg },
   emptyMark: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 15, backgroundColor: theme.color.accentAlt },
   emptyTitle: { color: theme.color.ink, fontSize: 18, fontFamily: theme.font.strong },
+  helpButton: { marginLeft: 'auto', minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, borderRadius: theme.radius.field },
+  helpText: { color: theme.color.ink, fontSize: 14, fontFamily: theme.font.medium },
+  fieldError: { color: theme.color.accentDeep, fontSize: 14, lineHeight: 20, fontFamily: theme.font.medium },
+  flexShrink: { flexShrink: 1 },
+  secondaryButton: { minHeight: 44, borderWidth: 2, borderColor: theme.color.ink, backgroundColor: theme.color.paperLift, shadowOpacity: 0, elevation: 0 },
+  secondaryText: { color: theme.color.ink },
+  cardAction: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: theme.space.md, borderRadius: theme.radius.control, backgroundColor: theme.color.accentDeep },
+  cardActionText: { color: theme.color.white, fontSize: 14, fontFamily: theme.font.strong },
+  connectRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingVertical: theme.space.lg },
+  joinBox: { paddingTop: theme.space.md, borderTopWidth: 1, borderTopColor: theme.color.rule },
+  modeRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm },
+  noticeBar: { width: '100%', maxWidth: 520, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, paddingVertical: theme.space.sm, backgroundColor: theme.color.paperAlt },
 });
