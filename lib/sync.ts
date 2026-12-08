@@ -24,7 +24,13 @@ export type RemoteState = {
   /** That day's completions, oldest first. */
   completedToday: { title: string; xp: number }[];
   squad: RemoteSquad | null;
+  /** The player's plan; null until they make one. */
+  trigger: string | null;
+  planQuestId: string | null;
 };
+
+/** Teammates (never the caller) doing one quest right now. */
+export type SquadNow = { questId: string; friendCount: number; latestStarted: string };
 
 export type CompleteResult = { xpEarned: number; totalXp: number; squadBonus: number; squadXp: number | null };
 
@@ -180,7 +186,7 @@ export async function loadRemote(dateKey: string): Promise<RemoteState> {
   const db = client();
   const userId = await requireUserId();
 
-  const [profile, usage, completions, squadRows] = await Promise.all([
+  const [profile, usage, completions, squadRows, planRow] = await Promise.all([
     run(
       db
         .from('profiles')
@@ -205,12 +211,15 @@ export async function loadRemote(dateKey: string): Promise<RemoteState> {
         .order('completed_at', { ascending: true }),
     ),
     run(db.rpc('get_my_squad', { on_date: dateKey })),
+    // Separate and forgiving: these columns only exist once plan-and-friends.sql has been run.
+    run(db.from('profiles').select('scroll_trigger, plan_quest_id').eq('id', userId).maybeSingle()).catch(() => null),
   ]);
 
   const p = profile as { interests: string[] | null; daily_goal_minutes: number; app_name: string; xp: number } | null;
   const u = usage as { minutes: number } | null;
   const c = (completions ?? []) as { title: string; xp_earned: number }[];
   const squadRow = firstRow<SquadRow>(squadRows);
+  const plan = planRow as { scroll_trigger: string | null; plan_quest_id: string | null } | null;
 
   return {
     userId,
@@ -222,6 +231,8 @@ export async function loadRemote(dateKey: string): Promise<RemoteState> {
     usageToday: u ? u.minutes : null,
     completedToday: c.map((row) => ({ title: row.title, xp: row.xp_earned })),
     squad: squadRow ? toSquad(squadRow) : null,
+    trigger: plan?.scroll_trigger ?? null,
+    planQuestId: plan?.plan_quest_id ?? null,
   };
 }
 
@@ -292,4 +303,36 @@ export async function leaveSquad(): Promise<void> {
 export async function signOut(): Promise<void> {
   if (!supabase) return;
   await run(supabase.auth.signOut().then(({ error }) => ({ data: null, error })));
+}
+
+// Plan and friends-now (database side: supabase/plan-and-friends.sql). Until that file has been run,
+// these must fail on their own without breaking sign-in, loadRemote or the other saves.
+
+/** Saves the player's plan to profiles.scroll_trigger / plan_quest_id. Throws SyncError. */
+export async function savePlan(trigger: string, planQuestId: string): Promise<void> {
+  const db = client();
+  const userId = await requireUserId();
+  await run(db.from('profiles').update({ scroll_trigger: trigger, plan_quest_id: planQuestId }).eq('id', userId));
+}
+
+/** Marks the caller as doing this quest now, for the quest's duration. Throws SyncError. */
+export async function startQuestSession(questId: string): Promise<void> {
+  const db = client();
+  await requireUserId();
+  await run(db.rpc('start_quest_session', { quest_id: questId }));
+}
+
+export async function stopQuestSession(): Promise<void> {
+  const db = client();
+  await requireUserId();
+  await run(db.rpc('stop_quest_session'));
+}
+
+/** Newest first. Empty when no teammate is doing anything, or the caller has no team. Throws SyncError. */
+export async function getSquadNow(): Promise<SquadNow[]> {
+  const db = client();
+  await requireUserId();
+  const data = await run(db.rpc('get_squad_now'));
+  const rows = (data ?? []) as { quest_id: string; friend_count: number; latest_started: string }[];
+  return rows.map((row) => ({ questId: row.quest_id, friendCount: row.friend_count, latestStarted: row.latest_started }));
 }

@@ -9,6 +9,8 @@ The first screen offers two modes:
 
 The mode can be switched later from the progress tab.
 
+Onboarding also asks when the player usually scrolls and offers a ready-made if-then plan; Today shows that plan with one button. In a team, players see teammates doing a quest right now and can join in one tap (refreshed while Today is open; no push notifications). Quests with a place can open a Google Maps search near the player. The database part of this is [`supabase/plan-and-friends.sql`](supabase/plan-and-friends.sql): run it once in the SQL editor.
+
 ## Run on Windows
 
 1. Install Node.js LTS and Git, then install dependencies from this folder:

@@ -10,8 +10,10 @@ import {
   AccessibilityInfo,
   ActivityIndicator,
   Animated,
+  AppState,
   Easing,
   Keyboard,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -23,7 +25,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { interests, interestLabels, theme, type Interest } from './theme';
-import { recommendQuest, type Quest } from './quests';
+import { planOptions, quests, recommendQuest, triggerLabels, triggers, triggerWhen, type Quest, type Trigger } from './quests';
 import * as sync from './lib/sync';
 
 type Tab = 'today' | 'squad' | 'progress';
@@ -45,6 +47,9 @@ type StoredState = {
   inviteCode: string;
   /** Online only: how many people are in the real team. */
   squadMembers: number;
+  /** The plan: when the scrolling usually starts (private, never on the team page) and the quest to do instead. */
+  trigger: Trigger | '';
+  planQuestId: string;
 };
 
 const STORE_KEY = 'aether-link-local-state-v1';
@@ -67,7 +72,16 @@ const DEFAULTS: StoredState = {
   squadName: '',
   inviteCode: '',
   squadMembers: 0,
+  trigger: '',
+  planQuestId: '',
 };
+
+// Saved or remote values are used only when this version of the app knows them.
+const isTrigger = (value: unknown): value is Trigger => (triggers as unknown[]).includes(value);
+const findQuest = (id: unknown) => quests.find((item) => item.id === id);
+const FRIENDS_REFRESH_MS = 30000;
+// Demo mode only: an example of the friends row, with no made-up head count.
+const SAMPLE_FRIEND_QUEST = 'walk';
 
 // Online calls must never leave a spinner running: a call that hangs counts as no internet.
 const ONLINE_TIMEOUT_MS = 15000;
@@ -110,8 +124,14 @@ export default function App() {
   const [data, setData] = useState<StoredState>(DEFAULTS);
   const [ready, setReady] = useState(false);
   const [tab, setTab] = useState<Tab>('today');
-  const [screen, setScreen] = useState<'tabs' | 'tutorial' | 'onboarding' | 'usage' | 'quest' | 'connect'>('tutorial');
+  const [screen, setScreen] = useState<'tabs' | 'tutorial' | 'onboarding' | 'plan' | 'usage' | 'quest' | 'connect'>('tutorial');
   const [selectedInterests, setSelectedInterests] = useState<Interest[]>(['Art', 'Walking']);
+  const [selectedTrigger, setSelectedTrigger] = useState<Trigger | ''>('');
+  // Where the plan screen was opened from: onboarding already asked for the trigger.
+  const [planFrom, setPlanFrom] = useState<'onboarding' | 'today'>('today');
+  const [questStarted, setQuestStarted] = useState(false);
+  const [friendsNow, setFriendsNow] = useState<sync.SquadNow[]>([]);
+  const [dismissedFriends, setDismissedFriends] = useState<string[]>([]);
   const [minutesInput, setMinutesInput] = useState(String(DEFAULTS.usage));
   const [goalInput, setGoalInput] = useState(String(DEFAULTS.goal));
   const [appInput, setAppInput] = useState('โซเชียล');
@@ -120,7 +140,7 @@ export default function App() {
   const [sampleSquad, setSampleSquad] = useState(true);
   const [activeQuest, setActiveQuest] = useState<Quest | null>(null);
   // Shown under the field itself: Alert.alert does nothing on web.
-  const [errors, setErrors] = useState<{ interests?: string; minutes?: string; goal?: string; squad?: string; join?: string; leave?: string }>({});
+  const [errors, setErrors] = useState<{ interests?: string; trigger?: string; minutes?: string; goal?: string; squad?: string; join?: string; leave?: string }>({});
   // Online mode only.
   const [connect, setConnect] = useState<{ status: 'loading' | 'error'; code?: sync.SyncErrorCode }>({ status: 'loading' });
   const [joinDraft, setJoinDraft] = useState('');
@@ -132,6 +152,10 @@ export default function App() {
   const currentPage = useRef('tutorial');
   const session = useRef<Promise<string> | null>(null);
   const connectAttempt = useRef(0);
+  // "Doing it now" calls run one after another, so a stop never overtakes its start.
+  const sessionQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const sessionOn = useRef(false);
+  const sessionCount = useRef(0);
 
   useEffect(() => {
     AsyncStorage.getItem(STORE_KEY)
@@ -140,8 +164,11 @@ export default function App() {
         const saved = JSON.parse(raw) as StoredState;
         const currentDay = saved.dateKey === getDateKey();
         const mode: Mode = saved.mode === 'online' ? 'online' : 'demo';
-        setData({ ...DEFAULTS, ...saved, mode, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0 });
+        const trigger = isTrigger(saved.trigger) ? saved.trigger : '';
+        const planQuestId = findQuest(saved.planQuestId)?.id ?? '';
+        setData({ ...DEFAULTS, ...saved, mode, trigger, planQuestId, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0 });
         setSelectedInterests(saved.interests?.length ? saved.interests : ['Art', 'Walking']);
+        setSelectedTrigger(trigger);
         setGoalInput(String(saved.goal ?? DEFAULTS.goal));
         setMinutesInput(String(saved.usage ?? DEFAULTS.usage));
         setAppInput(saved.appName ?? DEFAULTS.appName);
@@ -169,16 +196,48 @@ export default function App() {
   const pageKey = page === 'tabs' ? `tabs-${tab}` : page;
   const previousPage = useRef(pageKey);
   const tabOrder = ['tabs-today', 'tabs-squad', 'tabs-progress'];
-  const isDeep = (key: string) => key === 'usage' || key === 'quest';
+  const isDeep = (key: string) => key === 'usage' || key === 'quest' || key === 'plan';
   const from = previousPage.current === pageKey ? 0
     : isDeep(pageKey) ? 1
+    : previousPage.current === 'plan' && pageKey === 'onboarding' ? -1
     : isDeep(previousPage.current) && page === 'tabs' ? -1
     : page === 'tabs' && tabOrder.includes(previousPage.current) ? Math.sign(tabOrder.indexOf(pageKey) - tabOrder.indexOf(previousPage.current))
     : 0;
   useEffect(() => { previousPage.current = pageKey; currentPage.current = pageKey; }, [pageKey]);
 
   const online = data.mode === 'online';
-  const quest = useMemo(() => recommendQuest(data.interests, 15), [data.interests]);
+  const recommended = useMemo(() => recommendQuest(data.interests, 15), [data.interests]);
+  const planQuest = data.trigger ? findQuest(data.planQuestId) : undefined;
+  // Today's quest is the plan when there is one. The team page keeps the interest-based pick.
+  const quest = planQuest ?? recommended;
+  // Composed when shown, never stored: "with friends" follows the team the player is in now.
+  const planSentence = (trigger: Trigger, target: Quest) => `${triggerWhen[trigger]} ฉันจะ${target.title} ${target.duration} นาที${data.squadName ? ' กับเพื่อน' : ''}`;
+  const todayPlan = data.trigger && planQuest ? planSentence(data.trigger, planQuest) : '';
+
+  // Online counts come only from the server; demo shows one marked example.
+  const friendKey = (row: sync.SquadNow) => `${row.questId}|${row.latestStarted}`;
+  const friendRow = online
+    ? friendsNow
+      .filter((row) => row.friendCount > 0 && findQuest(row.questId) && !dismissedFriends.includes(friendKey(row)))
+      .sort((a, b) => b.latestStarted.localeCompare(a.latestStarted))
+      .map((row) => ({ key: friendKey(row), count: row.friendCount, quest: findQuest(row.questId)! }))[0]
+    : dismissedFriends.includes('sample') ? undefined : { key: 'sample', count: null, quest: findQuest(SAMPLE_FRIEND_QUEST)! };
+
+  // Asked when Today appears, then every 30 seconds while it stays on screen. Errors are ignored.
+  const watchFriends = pageKey === 'tabs-today' && online && Boolean(data.squadName);
+  useEffect(() => {
+    if (!watchFriends) return;
+    let active = true;
+    const refresh = () => {
+      if (AppState.currentState === 'background') return;
+      runOnline(() => sync.getSquadNow())
+        .then((rows) => { if (active) setFriendsNow(rows); })
+        .catch(() => { if (active) setFriendsNow([]); });
+    };
+    refresh();
+    const timer = setInterval(refresh, FRIENDS_REFRESH_MS);
+    return () => { active = false; clearInterval(timer); setFriendsNow([]); };
+  }, [watchFriends]);
   // Online never shows the sample minutes: until the player logs real time, today is 0 and labelled 'not logged'.
   const usageNow = online && data.usageIsSample ? 0 : data.usage;
   const overGoal = usageNow > data.goal;
@@ -227,14 +286,22 @@ export default function App() {
       usage: remote.usageToday ?? current.usage,
       usageIsSample: remote.usageToday === null ? current.usageIsSample : false,
       completed: remote.completedToday,
+      trigger: isTrigger(remote.trigger) ? remote.trigger : current.trigger,
+      planQuestId: findQuest(remote.planQuestId)?.id ?? current.planQuestId,
       ...squadFields(remote.squad),
     };
     setData(merged);
     if (merged.interests.length) setSelectedInterests(merged.interests);
+    if (merged.trigger) setSelectedTrigger(merged.trigger);
     setGoalInput(String(merged.goal));
     setMinutesInput(String(merged.usage));
     setAppInput(merged.appName);
     if (keepLocalProfile) pushOnline(() => sync.saveProfile({ interests: merged.interests, goal: merged.goal, appName: merged.appName }));
+    // A plan made on this phone goes up with that first profile upload.
+    if (keepLocalProfile && !remote.trigger && merged.trigger && merged.planQuestId) {
+      const { trigger, planQuestId } = merged;
+      pushOnline(() => sync.savePlan(trigger, planQuestId));
+    }
     // Usage is uploaded only from บันทึกเวลา, never from here (no sample or carried-over minutes).
     return merged;
   };
@@ -299,16 +366,34 @@ export default function App() {
   };
 
   const saveInterests = () => {
-    if (!selectedInterests.length) {
-      setErrors({ interests: 'เลือกอย่างน้อย 1 อย่างนะ' });
+    if (!selectedInterests.length || !selectedTrigger) {
+      setErrors({
+        interests: selectedInterests.length ? undefined : 'เลือกอย่างน้อย 1 อย่างนะ',
+        trigger: selectedTrigger ? undefined : 'เลือกว่าไถตอนไหนก่อนนะ',
+      });
       return;
     }
     setData((current) => ({ ...current, tutorialSeen: true, dateKey: getDateKey(), interests: selectedInterests }));
-    setScreen('tabs');
+    setPlanFrom('onboarding');
+    setScreen('plan');
     if (online) {
       const profile = { interests: selectedInterests, goal: data.goal, appName: data.appName };
       pushOnline(() => sync.saveProfile(profile));
     }
+  };
+
+  const openPlan = () => {
+    setSelectedTrigger(data.trigger);
+    setPlanFrom('today');
+    setScreen('plan');
+  };
+
+  // One tap on a plan card saves it and goes to Today.
+  const choosePlan = (trigger: Trigger, planQuestId: string) => {
+    setData((current) => ({ ...current, trigger, planQuestId }));
+    setScreen('tabs');
+    setTab('today');
+    if (online) pushOnline(() => sync.savePlan(trigger, planQuestId));
   };
 
   const skipTutorial = () => {
@@ -348,7 +433,29 @@ export default function App() {
 
   const openQuest = (nextQuest = quest) => {
     setActiveQuest(nextQuest);
+    setQuestStarted(false);
     setScreen('quest');
+  };
+
+  // These fail silently: the database part may not be installed yet.
+  const queueSession = (task: () => Promise<void>) => {
+    sessionQueue.current = sessionQueue.current.then(() => runOnline(task)).catch(() => undefined);
+  };
+
+  const startQuest = (target: Quest) => {
+    setQuestStarted(true);
+    // Only a real online team has anyone to tell.
+    if (!online || !data.squadName) return;
+    sessionOn.current = true;
+    sessionCount.current += 1;
+    queueSession(() => sync.startQuestSession(target.id));
+  };
+
+  const leaveQuest = () => {
+    setScreen('tabs');
+    if (!sessionOn.current) return;
+    sessionOn.current = false;
+    queueSession(() => sync.stopQuestSession());
   };
 
   const completeQuest = () => {
@@ -370,6 +477,9 @@ export default function App() {
       const finished = activeQuest;
       const index = data.completed.length;
       const dateKey = getDateKey();
+      const hadSession = sessionOn.current;
+      const startedAs = sessionCount.current;
+      sessionOn.current = false;
       runOnline(() => sync.completeQuest(finished.id, dateKey))
         .then((result) => {
           if (dataRef.current.mode !== 'online') return;
@@ -384,6 +494,10 @@ export default function App() {
         })
         .catch(() => {
           if (dataRef.current.mode === 'online') showNotice(SAVE_FAILED);
+        })
+        .finally(() => {
+          // Skipped if another quest was started meanwhile, so that one stays visible to friends.
+          if (hadSession && startedAs === sessionCount.current) queueSession(() => sync.stopQuestSession());
         });
     }
   };
@@ -494,8 +608,20 @@ export default function App() {
             ))}
           </View>
           <FieldError message={errors.interests} />
+          <TriggerPicker value={selectedTrigger} onChange={(value) => { setErrors({}); setSelectedTrigger(value); }} />
+          <FieldError message={errors.trigger} />
           <Button label="ดูภารกิจของฉัน" icon="arrow-right" onPress={saveInterests} />
           <Text style={styles.demoNote}>{online ? 'กรอกเวลาเล่นเองได้ที่หน้าวันนี้' : 'ตอนเริ่ม เวลาเล่นจะเป็นตัวเลขสมมติ แอปยังไม่ได้ต่อกับข้อมูลในมือถือคุณ'}</Text>
+        </ScrollView>
+      ) : screen === 'plan' ? (
+        <ScrollView contentContainerStyle={styles.screenContent}>
+          <BackButton label="กลับหน้าเดิม" onPress={() => setScreen(planFrom === 'onboarding' ? 'onboarding' : 'tabs')} />
+          <Text style={styles.screenTitle}>เลือกแผนของคุณ</Text>
+          <Text style={styles.body}>แตะเลือกได้ 1 อย่าง</Text>
+          {planFrom === 'today' && <TriggerPicker value={selectedTrigger} onChange={setSelectedTrigger} />}
+          {selectedTrigger !== '' && planOptions(selectedTrigger, data.interests).map((option) => (
+            <PlanCard key={option.id} sentence={planSentence(selectedTrigger, option)} onPress={() => choosePlan(selectedTrigger, option.id)} />
+          ))}
         </ScrollView>
       ) : screen === 'usage' ? (
         <ScrollView contentContainerStyle={styles.screenContent} keyboardShouldPersistTaps="handled">
@@ -524,7 +650,7 @@ export default function App() {
         </ScrollView>
       ) : screen === 'quest' && activeQuest ? (
         <ScrollView contentContainerStyle={styles.screenContent}>
-          <BackButton label="กลับหน้าเดิม" onPress={() => setScreen('tabs')} />
+          <BackButton label="กลับหน้าเดิม" onPress={leaveQuest} />
           <Text style={styles.screenTitle}>{activeQuest.title}</Text>
           <Text style={styles.body}>{activeQuest.description}</Text>
           <View style={styles.questHero}>
@@ -540,9 +666,21 @@ export default function App() {
             <View style={styles.flexOne}><Text style={styles.rewardLabel}>ทำเสร็จได้</Text>{squadBonus > 0 && <Text style={styles.helper}>จากภารกิจ {activeQuest.xp} XP บวก{squadBonusLabel} {squadBonus} XP</Text>}</View>
             <Text style={styles.rewardValue}>+{activeQuest.xp + squadBonus} XP</Text>
           </View>
-          <Text style={styles.helper}>ไปทำให้เสร็จก่อน แล้วค่อยกลับมากดปุ่มนี้</Text>
-          <Button label="ทำเสร็จแล้ว" icon="check-circle" onPress={completeQuest} />
-          <Text style={styles.demoNote}>เราเลือกภารกิจนี้จากสิ่งที่คุณชอบและเวลาที่คุณมี</Text>
+          {questStarted ? (
+            <>
+              <View accessibilityLiveRegion="polite" style={styles.noteBand}>
+                <Feather name="clock" size={19} color={theme.color.ink} />
+                <View style={styles.flexOne}><Text style={styles.fieldLabel}>กำลังทำอยู่</Text><Text style={styles.noteBandText}>ไปทำให้เสร็จก่อน แล้วค่อยกลับมากดปุ่มนี้</Text></View>
+              </View>
+              <Button key="done" label="ทำเสร็จแล้ว" icon="check-circle" onPress={completeQuest} />
+            </>
+          ) : (
+            <Button key="start" label="เริ่มภารกิจ" icon="play" onPress={() => startQuest(activeQuest)} />
+          )}
+          {Boolean(activeQuest.placeKeyword) && (
+            <Button label="ดูสถานที่ใกล้ฉัน" icon="map-pin" variant="secondary" onPress={() => { Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(activeQuest.placeKeyword!)}`).catch(() => undefined); }} />
+          )}
+          {activeQuest.id === recommended.id && <Text style={styles.demoNote}>เราเลือกภารกิจนี้จากสิ่งที่คุณชอบและเวลาที่คุณมี</Text>}
         </ScrollView>
       ) : (
           /* key: each tab opens at its own top, not at the last tab's scroll position */
@@ -563,6 +701,31 @@ export default function App() {
                   </View>
                 )}
 
+                <View style={styles.sectionHeader}><Text style={[styles.sectionTitle, styles.flexShrink]}>{overGoal ? 'ถึงเวลาพักแล้ว' : 'ภารกิจสำหรับคุณ'}</Text><Text style={styles.interestTag}>{interestLabels[quest.interest]}</Text></View>
+                <Pressable accessibilityRole="button" accessibilityLabel={todayPlan ? `ดูภารกิจ ${quest.title} ${todayPlan}` : `ดูภารกิจ ${quest.title}`}onFocus={() => setFocusedField('quest')} onBlur={() => setFocusedField(null)} onPress={() => openQuest()} style={({ pressed }) => [styles.questCard, pressed && styles.pressed, focusedField === 'quest' && styles.focused]}>
+                  <View style={styles.questCardTop}><View style={styles.questMark}><Feather name="target" size={21} color={theme.color.ink} /></View><Text style={styles.questDuration}>{quest.duration} นาที</Text></View>
+                  {todayPlan !== '' && <Text style={styles.planText}>{todayPlan}</Text>}
+                  {todayPlan === '' && <Text style={styles.questCardTitle}>{quest.title}</Text>}
+                  <Text style={styles.questCardBody}>{quest.description}</Text>
+                  <View style={styles.questCardBottom}><Text style={styles.xpText}>+{quest.xp + squadBonus} XP</Text><View style={styles.cardAction}><Text style={styles.cardActionText}>ดูภารกิจ</Text><Feather name="chevron-right" size={16} color={theme.color.white} /></View></View>
+                </Pressable>
+                {todayPlan ? (
+                  <View style={styles.planChange}><TextButton label="เปลี่ยนแผน" icon="repeat" onPress={openPlan} /></View>
+                ) : (
+                  <Button label="ตั้งแผนพักจอ" icon="flag" variant="secondary" onPress={openPlan} compact />
+                )}
+
+                {friendRow && (
+                  <View style={styles.friendBox}>
+                    {!online && <View style={styles.samplePill}><Text style={styles.sampleText}>ตัวอย่าง</Text></View>}
+                    <Text style={styles.teaserTitle}>{`เพื่อนในทีม${friendRow.count === null ? '' : ` ${friendRow.count} คน`}กำลัง${friendRow.quest.title}อยู่ ไปด้วยไหม`}</Text>
+                    <View style={styles.friendActions}>
+                      <View style={styles.friendAction}><Button label="ไปด้วย" icon="users" onPress={() => { openQuest(friendRow.quest); startQuest(friendRow.quest); }} /></View>
+                      <View style={styles.friendAction}><Button label="ไว้ก่อน" icon="x" variant="secondary" onPress={() => setDismissedFriends((current) => [...current, friendRow.key])} /></View>
+                    </View>
+                  </View>
+                )}
+
                 <View style={styles.usagePanel}>
                   <View style={styles.squadPanelTop}><Text style={[styles.cardLabel, styles.flexShrink]}>วันนี้เล่น{data.appName}ไป</Text><View style={styles.samplePill}><Text style={styles.sampleText}>{data.usageIsSample ? (online ? 'ยังไม่ได้กรอก' : 'ตัวเลขสมมติ') : 'คุณกรอกเอง'}</Text></View></View>
                   <View style={styles.usageTop}>
@@ -575,14 +738,6 @@ export default function App() {
                   <Text style={styles.goalLine}>ตั้งไว้ไม่เกิน {data.goal} นาที</Text>
                   <Button label="แก้เวลา" icon="edit-2" variant="secondary" onPress={() => { setErrors({}); setMinutesInput(String(usageNow)); setGoalInput(String(data.goal)); setScreen('usage'); }} />
                 </View>
-
-                <View style={styles.sectionHeader}><Text style={[styles.sectionTitle, styles.flexShrink]}>{overGoal ? 'ถึงเวลาพักแล้ว' : 'ภารกิจสำหรับคุณ'}</Text><Text style={styles.interestTag}>{interestLabels[quest.interest]}</Text></View>
-                <Pressable accessibilityRole="button" accessibilityLabel={`ดูภารกิจ ${quest.title}`} onFocus={() => setFocusedField('quest')} onBlur={() => setFocusedField(null)} onPress={() => openQuest()} style={({ pressed }) => [styles.questCard, pressed && styles.pressed, focusedField === 'quest' && styles.focused]}>
-                  <View style={styles.questCardTop}><View style={styles.questMark}><Feather name="target" size={21} color={theme.color.ink} /></View><Text style={styles.questDuration}>{quest.duration} นาที</Text></View>
-                  <Text style={styles.questCardTitle}>{quest.title}</Text>
-                  <Text style={styles.questCardBody}>{quest.description}</Text>
-                  <View style={styles.questCardBottom}><Text style={styles.xpText}>+{quest.xp + squadBonus} XP</Text><View style={styles.cardAction}><Text style={styles.cardActionText}>ดูภารกิจ</Text><Feather name="chevron-right" size={16} color={theme.color.white} /></View></View>
-                </Pressable>
 
                 <Pressable accessibilityRole="button" onFocus={() => setFocusedField('teaser')} onBlur={() => setFocusedField(null)} onPress={() => setTab('squad')} style={({ pressed }) => [styles.squadTeaser, pressed && styles.pressed, focusedField === 'teaser' && styles.focused]}>
                   <View style={styles.avatarStack}><View style={[styles.avatar, styles.avatarInk]}><Text style={styles.avatarInitial}>Y</Text></View><View style={[styles.avatar, styles.avatarPink]}><Text style={styles.avatarInitial}>+</Text></View></View>
@@ -629,9 +784,9 @@ export default function App() {
                   )}
                   <View style={styles.squadRule} />
                   <Text style={styles.cardLabel}>ภารกิจของทีม</Text>
-                  <Text style={styles.squadQuestTitle}>{quest.title}</Text>
+                  <Text style={styles.squadQuestTitle}>{recommended.title}</Text>
                   <Text style={styles.teaserBody}>ทำด้วยกัน แล้วเก็บ XP เข้าทีม</Text>
-                  <Button label="ดูภารกิจนี้" icon="arrow-right" onPress={() => openQuest()} variant={data.squadName ? 'primary' : 'secondary'} />
+                  <Button label="ดูภารกิจนี้" icon="arrow-right" onPress={() => openQuest(recommended)}variant={data.squadName ? 'primary' : 'secondary'} />
                   {online && (
                     <>
                       <Button label="ออกจากทีม" icon="log-out" variant="secondary" onPress={leaveSquad} disabled={squadBusy} />
@@ -719,9 +874,18 @@ function FieldError({ message }: { message?: string }) {
   return message ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.fieldError}>{message}</Text> : null;
 }
 
-function ChoiceChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+function TriggerPicker({ value, onChange }: { value: Trigger | ''; onChange: (value: Trigger) => void }) {
+  return <View style={styles.fieldGroup}><Text style={styles.fieldLabel}>ปกติคุณไถมือถือตอนไหน</Text><View accessibilityRole="radiogroup" accessibilityLabel="ปกติคุณไถมือถือตอนไหน" style={styles.chipWrap}>{triggers.map((item) => <ChoiceChip key={item} radio label={triggerLabels[item]} selected={value === item} onPress={() => onChange(item)} />)}</View></View>;
+}
+
+function PlanCard({ sentence, onPress }: { sentence: string; onPress: () => void }) {
   const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: selected }} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.choiceChip, selected && styles.choiceChipSelected, pressed && styles.pressed, focused && styles.focused]}><Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>{label}</Text>{selected && <Feather name="check" size={15} color={theme.color.white} />}</Pressable>;
+  return <Pressable accessibilityRole="button" onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.questCard, styles.planCard, pressed && styles.pressed, focused && styles.focused]}><View style={styles.questMark}><Feather name="target" size={21} color={theme.color.ink} /></View><Text style={styles.planCardText}>{sentence}</Text></Pressable>;
+}
+
+function ChoiceChip({ label, selected, onPress, radio = false }: { label: string; selected: boolean; onPress: () => void; radio?: boolean }) {
+  const [focused, setFocused] = useState(false);
+  return <Pressable accessibilityRole={radio ? 'radio' : 'checkbox'}accessibilityState={{ checked: selected }} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.choiceChip, selected && styles.choiceChipSelected, pressed && styles.pressed, focused && styles.focused]}><Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>{label}</Text>{selected && <Feather name="check" size={15} color={theme.color.white} />}</Pressable>;
 }
 
 function Button({ label, icon, onPress, compact = false, disabled = false, variant = 'primary' }: { label: string; icon: keyof typeof Feather.glyphMap; onPress: () => void; compact?: boolean; disabled?: boolean; variant?: 'primary' | 'secondary' }) {
@@ -731,8 +895,12 @@ function Button({ label, icon, onPress, compact = false, disabled = false, varia
 }
 
 function BackButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return <TextButton label={label} icon="arrow-left" onPress={onPress} />;
+}
+
+function TextButton({ label, icon, onPress }: { label: string; icon: keyof typeof Feather.glyphMap; onPress: () => void }) {
   const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole="button" onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.backButton, pressed && styles.pressed, focused && styles.focused]}><Feather name="arrow-left" size={17} color={theme.color.ink} /><Text style={styles.backText}>{label}</Text></Pressable>;
+  return <Pressable accessibilityRole="button" onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.backButton, pressed && styles.pressed, focused && styles.focused]}><Feather name={icon} size={17} color={theme.color.ink} /><Text style={styles.backText}>{label}</Text></Pressable>;
 }
 
 function TabButton({ label, icon, selected, onPress }: { label: string; icon: keyof typeof Feather.glyphMap; selected: boolean; onPress: () => void }) {
@@ -863,4 +1031,12 @@ const styles = StyleSheet.create({
   joinBox: { paddingTop: theme.space.md, borderTopWidth: 1, borderTopColor: theme.color.rule },
   modeRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm },
   noticeBar: { width: '100%', maxWidth: 520, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, paddingVertical: theme.space.sm, backgroundColor: theme.color.paperAlt },
+  planCard: { flexDirection: 'row', alignItems: 'center', gap: theme.space.md, minHeight: 96 },
+  planCardText: { flex: 1, color: theme.color.ink, fontSize: 18, lineHeight: 27, fontFamily: theme.font.strong },
+  planText: { color: theme.color.ink, fontSize: 18, lineHeight: 27, marginTop: theme.space.md, fontFamily: theme.font.strong },
+  planChange: { alignSelf: 'flex-end' },
+  friendBox: { padding: theme.space.md, borderRadius: theme.radius.field, backgroundColor: theme.color.paperAlt, gap: theme.space.sm },
+  // Side by side when there is room, stacked on narrow phones.
+  friendActions: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm },
+  friendAction: { flexGrow: 1, flexBasis: 140 },
 });
