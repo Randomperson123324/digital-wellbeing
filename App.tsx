@@ -30,6 +30,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { interests, interestLabels, theme, type Interest } from './theme';
 import { planOptions, quests, recommendQuest, triggerLabels, triggers, triggerWhen, type Quest, type Trigger } from './quests';
 import * as sync from './lib/sync';
+import { cancelTimeUpAlert, scheduleTimeUpAlert } from './lib/alerts';
 import { MemberCard, ProfileSection } from './components/Profile';
 import { ZenScreen, ZEN_MINUTES, type ZenMinutes } from './components/Zen';
 import { UsageTestScreen } from './components/UsageTest';
@@ -338,6 +339,13 @@ export default function App() {
     const watcher = AppState.addEventListener('change', (state) => { if (state === 'active') redraw(); });
     return () => { clearInterval(timer); watcher.remove(); };
   }, [running?.endsAt]);
+  // The alert follows the timer, however it changes: start, cancel, finish or mode switch.
+  // Waiting for `ready` keeps a reopened app from cancelling the alert before the saved timer loads.
+  useEffect(() => {
+    if (!ready) return;
+    const update = running && runningQuest ? scheduleTimeUpAlert(runningQuest.title, running.endsAt) : cancelTimeUpAlert();
+    update.catch(() => undefined);
+  }, [ready, running?.questId, running?.endsAt]);
 
   const earned = online && serverBadges ? serverBadges : earnedBadges(data.stats);
   const myMember: Member = { ...data.card, shownBadges: data.card.shownBadges.filter((id) => earned.includes(id)), level: levelFor(data.xp), isMe: true };

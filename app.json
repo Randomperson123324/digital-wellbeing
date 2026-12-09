@@ -7,7 +7,9 @@
     "userInterfaceStyle": "light",
     "experiments": {
       "inlineModules": {
-        "watchedDirectories": ["app"]
+        "watchedDirectories": [
+          "app"
+        ]
       }
     },
     "splash": {
@@ -28,7 +30,8 @@
       "output": "single"
     },
     "plugins": [
-      "./modules/usage-stats/app.plugin.js"
+      "./modules/usage-stats/app.plugin.js",
+      "expo-notifications"
     ]
   }
 }
