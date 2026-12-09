@@ -1,6 +1,6 @@
 // "ตัวช่วยหยุดไถ" settings (PLAN-scroll-nudge.md step 5). Android only.
 // Says plainly what is read (which app is in front, for how long, on this phone only) and what never is.
-import { Feather } from '@expo/vector-icons';
+import Feather from '@expo/vector-icons/Feather';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { theme } from '../theme';
@@ -195,7 +195,7 @@ function Line({ icon, text }: { icon: 'check' | 'x'; text: string }) {
 function Tap({ onPress, style, children, role = 'button', checked }: { onPress: () => void; style: StyleProp<ViewStyle>; children: ReactNode; role?: 'button' | 'radio' | 'checkbox' | 'switch'; checked?: boolean }) {
   const [focused, setFocused] = useState(false);
   return (
-    <Pressable accessibilityRole={role} accessibilityState={checked === undefined ? undefined : { checked }} onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} style={({ pressed }) => [style, pressed && styles.pressed, focused && styles.focused]}>
+    <Pressable accessibilityRole={role} accessibilityState={checked === undefined ? undefined : { checked }} aria-checked={checked} onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} style={({ pressed }) => [style, pressed && styles.pressed, focused && styles.focused]}>
       {children}
     </Pressable>
   );

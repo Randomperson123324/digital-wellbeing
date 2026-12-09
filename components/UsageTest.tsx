@@ -1,6 +1,6 @@
 // Test builds only (PLAN-usage.md step 2): raw numbers from the usage-stats module,
 // to compare with the phone's own Digital Wellbeing screen. Nothing here is saved or uploaded.
-import { Feather } from '@expo/vector-icons';
+import Feather from '@expo/vector-icons/Feather';
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { theme } from '../theme';

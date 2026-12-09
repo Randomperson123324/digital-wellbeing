@@ -1,7 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Feather } from '@expo/vector-icons';
+import Feather from '@expo/vector-icons/Feather';
 import { useFonts } from 'expo-font';
-import { NotoSansThai_400Regular, NotoSansThai_600SemiBold, NotoSansThai_700Bold, NotoSansThai_800ExtraBold } from '@expo-google-fonts/noto-sans-thai';
+import { NotoSansThai_400Regular } from '@expo-google-fonts/noto-sans-thai/400Regular';
+import { NotoSansThai_600SemiBold } from '@expo-google-fonts/noto-sans-thai/600SemiBold';
+import { NotoSansThai_700Bold } from '@expo-google-fonts/noto-sans-thai/700Bold';
+import { NotoSansThai_800ExtraBold } from '@expo-google-fonts/noto-sans-thai/800ExtraBold';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AccessibilityInfo,
@@ -1339,7 +1342,7 @@ function PlanCard({ first, sentence, onPress }: { first: boolean; sentence: stri
 
 function ChoiceChip({ label, selected, onPress, radio = false }: { label: string; selected: boolean; onPress: () => void; radio?: boolean }) {
   const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole={radio ? 'radio' : 'checkbox'}accessibilityState={{ checked: selected }} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.choiceChip, selected && styles.choiceChipSelected, pressed && styles.pressed, focused && styles.focused]}><Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>{label}</Text>{selected && <Feather name="check" size={15} color={theme.color.ink} />}</Pressable>;
+  return <Pressable accessibilityRole={radio ? 'radio' : 'checkbox'} accessibilityState={{ checked: selected }} aria-checked={selected} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.choiceChip, selected && styles.choiceChipSelected, pressed && styles.pressed, focused && styles.focused]}><Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>{label}</Text>{selected && <Feather name="check" size={15} color={theme.color.ink} />}</Pressable>;
 }
 
 function Button({ label, icon, onPress, compact = false, disabled = false, variant = 'primary' }: { label: string; icon: keyof typeof Feather.glyphMap; onPress: () => void; compact?: boolean; disabled?: boolean; variant?: 'primary' | 'secondary' }) {
@@ -1359,7 +1362,7 @@ function TextButton({ label, icon, onPress }: { label: string; icon: keyof typeo
 
 function TabButton({ label, icon, selected, onPress }: { label: string; icon: keyof typeof Feather.glyphMap; selected: boolean; onPress: () => void }) {
   const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole="tab" accessibilityState={{ selected }} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.tabItem, selected && styles.tabItemSelected, pressed && styles.pressed, focused && styles.tabFocused]}><Feather name={icon} size={19} color={selected ? theme.color.accentText : theme.color.muted} /><Text style={[styles.tabLabel, selected && styles.tabLabelSelected]}>{label}</Text></Pressable>;
+  return <Pressable accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.tabItem, selected && styles.tabItemSelected, pressed && styles.pressed, focused && styles.tabFocused]}><Feather name={icon} size={19} color={selected ? theme.color.accentText : theme.color.muted} /><Text style={[styles.tabLabel, selected && styles.tabLabelSelected]}>{label}</Text></Pressable>;
 }
 
 // Sticker: lime cards with a white edge and a hard ink shadow for the one thing that matters,

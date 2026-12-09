@@ -1,4 +1,4 @@
-import { Feather } from '@expo/vector-icons';
+import Feather from '@expo/vector-icons/Feather';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, type AccessibilityState, type StyleProp, type ViewStyle } from 'react-native';
 import { badges, colors, frames, icons, levelFor, levelXp, nextUnlock, type BadgeId, type Look, type Member, type PlayerCard } from '../rewards';
