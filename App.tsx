@@ -29,6 +29,7 @@ import { planOptions, quests, recommendQuest, triggerLabels, triggers, triggerWh
 import * as sync from './lib/sync';
 import { MemberCard, ProfileSection } from './components/Profile';
 import { ZenScreen, ZEN_MINUTES, type ZenMinutes } from './components/Zen';
+import { LockTest, lockTestOn } from './components/LockTest';
 import { addToStats, badges, cardFrom, defaultCard, earnedBadges, emptyStats, isBadgeId, levelFor, statsFrom, type BadgeId, type Member, type PlayerCard, type Stats } from './rewards';
 
 type Tab = 'today' | 'squad' | 'progress';
@@ -1096,6 +1097,7 @@ export default function App() {
                   <Text style={styles.helper}>{online ? 'ผลงานของคุณบันทึกออนไลน์ด้วย' : 'ผลงานของคุณเก็บไว้ในเครื่องนี้'}</Text>
                   <Button label={online ? 'เปลี่ยนเป็นโหมดตัวอย่าง' : 'เปลี่ยนเป็นออนไลน์'} icon={online ? 'smartphone' : 'wifi'} variant="secondary" onPress={online ? switchToDemo : switchToOnline} />
                 </View>
+                {lockTestOn && <LockTest />}
               </>
             )}
           </ScrollView>

@@ -22,6 +22,8 @@ jobs:
       # Public values that ship inside the app. Never put a secret or service-role key here.
       EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
       EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+      # Shows the temporary lock test panel in builds from any branch except main.
+      EXPO_PUBLIC_LOCK_TEST: ${{ github.ref == 'refs/heads/main' && '' || '1' }}
     steps:
       - name: Check Supabase values
         run: |
