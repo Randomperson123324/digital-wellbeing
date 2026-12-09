@@ -29,9 +29,12 @@ import { planOptions, quests, recommendQuest, triggerLabels, triggers, triggerWh
 import * as sync from './lib/sync';
 import { MemberCard, ProfileSection } from './components/Profile';
 import { ZenScreen, ZEN_MINUTES, type ZenMinutes } from './components/Zen';
+import { UsageTestScreen } from './components/UsageTest';
 import { addToStats, badges, cardFrom, defaultCard, earnedBadges, emptyStats, isBadgeId, levelFor, statsFrom, type BadgeId, type Member, type PlayerCard, type Stats } from './rewards';
 
 type Tab = 'today' | 'squad' | 'progress';
+/** Builds from a branch other than main (set by the GitHub build) and local development. */
+const TEST_BUILD = __DEV__ || process.env.EXPO_PUBLIC_TEST_BUILD === '1';
 type Mode = 'demo' | 'online';
 /** The quest being timed. `endsAt` is on this phone's clock; `mode` keeps a demo timer out of online mode. */
 type Running = { questId: string; endsAt: number; mode: Mode };
@@ -157,7 +160,7 @@ export default function App() {
   const [data, setData] = useState<StoredState>(DEFAULTS);
   const [ready, setReady] = useState(false);
   const [tab, setTab] = useState<Tab>('today');
-  const [screen, setScreen] = useState<'tabs' | 'tutorial' | 'onboarding' | 'plan' | 'usage' | 'quest' | 'zen' | 'connect'>('tutorial');
+  const [screen, setScreen] = useState<'tabs' | 'tutorial' | 'onboarding' | 'plan' | 'usage' | 'quest' | 'zen' | 'usageTest' | 'connect'>('tutorial');
   const [selectedInterests, setSelectedInterests] = useState<Interest[]>(['Art', 'Walking']);
   const [selectedTrigger, setSelectedTrigger] = useState<Trigger | ''>('');
   // Where the plan screen was opened from: onboarding already asked for the trigger.
@@ -242,7 +245,7 @@ export default function App() {
   const pageKey = page === 'tabs' ? `tabs-${tab}` : page;
   const previousPage = useRef(pageKey);
   const tabOrder = ['tabs-today', 'tabs-squad', 'tabs-progress'];
-  const isDeep = (key: string) => key === 'usage' || key === 'quest' || key === 'plan' || key === 'zen';
+  const isDeep = (key: string) => key === 'usage' || key === 'quest' || key === 'plan' || key === 'zen' || key === 'usageTest';
   const from = previousPage.current === pageKey ? 0
     : isDeep(pageKey) ? 1
     : previousPage.current === 'plan' && pageKey === 'onboarding' ? -1
@@ -873,6 +876,8 @@ export default function App() {
           </View>
           <Button label="บันทึกเวลา" icon="check" onPress={saveUsage} />
         </ScrollView>
+      ) : screen === 'usageTest' ? (
+        <UsageTestScreen onBack={() => setScreen('tabs')} />
       ) : screen === 'zen' ? (
         <ZenScreen
           endsAt={zen ? zen.endsAt : null}
@@ -1096,6 +1101,7 @@ export default function App() {
                   <Text style={styles.helper}>{online ? 'ผลงานของคุณบันทึกออนไลน์ด้วย' : 'ผลงานของคุณเก็บไว้ในเครื่องนี้'}</Text>
                   <Button label={online ? 'เปลี่ยนเป็นโหมดตัวอย่าง' : 'เปลี่ยนเป็นออนไลน์'} icon={online ? 'smartphone' : 'wifi'} variant="secondary" onPress={online ? switchToDemo : switchToOnline} />
                 </View>
+                {TEST_BUILD && Platform.OS === 'android' && <TextButton label="ทดสอบเวลาเล่น (เฉพาะแอปทดสอบ)" icon="tool" onPress={() => setScreen('usageTest')} />}
               </>
             )}
           </ScrollView>

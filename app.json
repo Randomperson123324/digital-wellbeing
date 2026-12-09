@@ -21,6 +21,9 @@
     "web": {
       "bundler": "metro",
       "output": "single"
-    }
+    },
+    "plugins": [
+      "./modules/usage-stats/app.plugin.js"
+    ]
   }
 }

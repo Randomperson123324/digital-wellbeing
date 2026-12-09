@@ -1,0 +1,6 @@
+{
+  "name": "usage-stats",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reads this phone's screen time on Android (Usage access). Local module of AETHER LINK."
+}

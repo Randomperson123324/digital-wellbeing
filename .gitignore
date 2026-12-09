@@ -6,6 +6,6 @@ web-build/
 .env
 .env.*
 !.env.example
-android/
-ios/
+/android/
+/ios/
 .hallmark/
