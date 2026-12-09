@@ -27,6 +27,7 @@ import * as sync from './lib/sync';
 import { cancelBreakAlert, cancelTimeUpAlert, scheduleBreakAlert, scheduleTimeUpAlert } from './lib/alerts';
 import { MemberCard, ProfileSection } from './components/Profile';
 import { ZenScreen, ZEN_MINUTES, type ZenMinutes } from './components/Zen';
+import { PauseScreen } from './components/Pause';
 import { UsageTestScreen } from './components/UsageTest';
 import { LockTest, lockTestOn } from './components/LockTest';
 import { addToStats, badges, cardFrom, defaultCard, earnedBadges, emptyStats, isBadgeId, levelFor, statsFrom, type BadgeId, type Member, type PlayerCard, type Stats } from './rewards';
@@ -63,6 +64,9 @@ type StoredState = {
   running: Running | null;
   /** Old installs have none. */
   zen: Zen | null;
+  /** Finished "ช่วยฉันหยุดไถ" pauses: today's resets each day, the total never does. Old installs have none. */
+  stopsToday: number;
+  stopsTotal: number;
   /** Lifetime counters for badges (demo mode; online asks the server). */
   stats: Stats;
   card: PlayerCard;
@@ -92,6 +96,8 @@ const DEFAULTS: StoredState = {
   planQuestId: '',
   running: null,
   zen: null,
+  stopsToday: 0,
+  stopsTotal: 0,
   stats: emptyStats,
   card: defaultCard,
 };
@@ -112,9 +118,11 @@ const zenFrom = (value: unknown): Zen | null => {
   const saved = value as Zen | null | undefined;
   return saved && Number.isFinite(saved.endsAt) && (ZEN_MINUTES as readonly unknown[]).includes(saved.minutes) && (saved.mode === 'demo' || saved.mode === 'online') ? saved : null;
 };
+const countFrom = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 const badgeNote = (ids: BadgeId[]) => ids.map((id) => `ได้เหรียญใหม่: ${badges.find((badge) => badge.id === id)!.label}`);
 const FRIENDS_REFRESH_MS = 30000;
+const PAUSE_XP = 5;
 // Demo mode only: an example of the friends row, with no made-up head count.
 const SAMPLE_FRIEND_QUEST = 'walk';
 
@@ -160,7 +168,7 @@ export default function App() {
   const [data, setData] = useState<StoredState>(DEFAULTS);
   const [ready, setReady] = useState(false);
   const [tab, setTab] = useState<Tab>('today');
-  const [screen, setScreen] = useState<'tabs' | 'tutorial' | 'onboarding' | 'plan' | 'usage' | 'quest' | 'zen' | 'usageTest' | 'connect'>('tutorial');
+  const [screen, setScreen] = useState<'tabs' | 'tutorial' | 'onboarding' | 'plan' | 'usage' | 'quest' | 'zen' | 'pause' | 'usageTest' | 'connect'>('tutorial');
   const [selectedInterests, setSelectedInterests] = useState<Interest[]>(['Art', 'Walking']);
   const [selectedTrigger, setSelectedTrigger] = useState<Trigger | ''>('');
   // Where the plan screen was opened from: onboarding already asked for the trigger.
@@ -215,7 +223,7 @@ export default function App() {
         const mode: Mode = saved.mode === 'online' ? 'online' : 'demo';
         const trigger = isTrigger(saved.trigger) ? saved.trigger : '';
         const planQuestId = findQuest(saved.planQuestId)?.id ?? '';
-        setData({ ...DEFAULTS, ...saved, mode, trigger, planQuestId, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0, running: runningFrom(saved.running), zen: zenFrom(saved.zen), stats: statsFrom(saved.stats), card: cardFrom(saved.card) });
+        setData({ ...DEFAULTS, ...saved, mode, trigger, planQuestId, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0, running: runningFrom(saved.running), zen: zenFrom(saved.zen), stopsToday: currentDay ? countFrom(saved.stopsToday) : 0, stopsTotal: countFrom(saved.stopsTotal), stats: statsFrom(saved.stats), card: cardFrom(saved.card) });
         setSelectedInterests(saved.interests?.length ? saved.interests : ['Art', 'Walking']);
         setSelectedTrigger(trigger);
         setGoalInput(String(saved.goal ?? DEFAULTS.goal));
@@ -245,7 +253,7 @@ export default function App() {
   const pageKey = page === 'tabs' ? `tabs-${tab}` : page;
   const previousPage = useRef(pageKey);
   const tabOrder = ['tabs-today', 'tabs-squad', 'tabs-progress'];
-  const isDeep = (key: string) => key === 'usage' || key === 'quest' || key === 'plan' || key === 'zen' || key === 'usageTest';
+  const isDeep = (key: string) => key === 'usage' || key === 'quest' || key === 'plan' || key === 'zen' || key === 'pause' || key === 'usageTest';
   const from = previousPage.current === pageKey ? 0
     : isDeep(pageKey) ? 1
     : previousPage.current === 'plan' && pageKey === 'onboarding' ? -1
@@ -638,6 +646,22 @@ export default function App() {
 
   const leaveQuest = () => setScreen('tabs');
 
+  const openPause = () => {
+    setErrors({});
+    setScreen('pause');
+  };
+
+  // A finished pause is a stop worth counting. Demo mode adds 5 XP on the phone;
+  // online XP comes only from the server, which has no rule for pauses yet.
+  const finishPause = () => {
+    setData((current) => ({
+      ...current,
+      stopsToday: current.stopsToday + 1,
+      stopsTotal: current.stopsTotal + 1,
+      xp: current.mode === 'demo' ? current.xp + PAUSE_XP : current.xp,
+    }));
+  };
+
   const openZen = () => {
     setErrors({});
     setScreen('zen');
@@ -893,6 +917,13 @@ export default function App() {
         </ScrollView>
       ) : screen === 'usageTest' ? (
         <UsageTestScreen onBack={() => setScreen('tabs')} />
+      ) : screen === 'pause' ? (
+        <PauseScreen
+          onFinished={finishPause}
+          onQuest={() => openQuest()}
+          onLeave={() => { setTab('today'); setScreen('tabs'); }}
+          reward={online ? undefined : `+${PAUSE_XP} XP`}
+        />
       ) : screen === 'zen' ? (
         <ZenScreen
           endsAt={zen ? zen.endsAt : null}
@@ -968,7 +999,7 @@ export default function App() {
             <Brand onHelp={() => setScreen('tutorial')} />
             {tab === 'today' && (
               <>
-                <PageHeader title="เผลอไถอยู่หรือเปล่า?" body="ถ้าไถเพลินทั้งที่ไม่ได้ตั้งใจ พักจอตรงนี้ได้เลย" />
+                <PageHeader title="เผลอไถอยู่หรือเปล่า?" body="ถ้าไถเพลินทั้งที่ไม่ได้ตั้งใจ หยุดตรงนี้ได้เลย" />
                 {!online && (
                   // Demo says so where people look first, with a one-tap way to go online.
                   <View style={styles.demoBar}>
@@ -979,11 +1010,18 @@ export default function App() {
 
                 <View style={styles.rescue}>
                   <Text style={styles.rescueLabel}>{running && runningQuest ? 'ภารกิจกำลังเดินอยู่' : 'ไม่ต้องรอให้เกินเวลา'}</Text>
-                  <Text style={styles.rescueTitle}>{running && runningQuest ? runningQuest.title : zenActive ? 'กำลังพักจออยู่' : 'อยากพักจอตอนนี้ไหม?'}</Text>
-                  <Text style={styles.rescueBody}>{running && runningQuest ? 'กลับไปดูเวลาที่เหลือได้' : 'พักสั้น ๆ แล้วเลือกว่าจะทำอะไรต่อ'}</Text>
+                  <Text style={styles.rescueTitle}>{running && runningQuest ? runningQuest.title : zenActive ? 'กำลังพักจออยู่' : 'อยากหยุดไถตอนนี้ไหม?'}</Text>
+                  <Text style={styles.rescueBody}>{running && runningQuest ? 'กลับไปดูเวลาที่เหลือได้' : zenActive ? 'กลับไปดูเวลาที่เหลือได้' : 'หายใจช้า ๆ 20 วินาที แล้วเลือกว่าจะทำอะไรต่อ'}</Text>
                   {running && runningQuest
                     ? <Button label="กลับไปที่ภารกิจ" icon="arrow-right" onPress={() => openQuest(runningQuest)} />
-                    : <Button label={zenActive ? 'กลับไปที่พักจอ' : 'พักจอ'} icon="moon" onPress={openZen} />}
+                    : zenActive
+                      ? <Button label="กลับไปที่พักจอ" icon="moon" onPress={openZen} />
+                      : (
+                        <>
+                          <Button label="ช่วยฉันหยุดไถ" icon="pause" onPress={openPause} />
+                          <View style={styles.rescueLink}><TextButton label="หรือพักจอยาว 15–60 นาที" icon="moon" onPress={openZen} /></View>
+                        </>
+                      )}
                 </View>
 
                 <View style={styles.ledger}>
@@ -1113,7 +1151,8 @@ export default function App() {
                 <PageHeader title="ดูผลงานของคุณ" body="เก็บ XP ปลดล็อกของแต่งโปรไฟล์ และสะสมเหรียญ" />
                 <ProfileSection xp={data.xp} card={data.card} earned={earned} online={online} saving={savingCard} error={errors.profile} onSave={saveCard} />
                 <View style={styles.progressStats}>
-                  <View style={styles.statBlock}><Text style={styles.statValue}>{data.completed.length}</Text><Text style={styles.statLabel}>ภารกิจที่ทำแล้ว</Text></View>
+                  <View style={styles.statBlock}><Text style={styles.statValue}>{data.stopsToday}</Text><Text style={styles.statLabel}>หยุดไถได้วันนี้</Text></View>
+                  <View style={[styles.statBlock, styles.statBlockRight]}><Text style={styles.statValue}>{data.completed.length}</Text><Text style={styles.statLabel}>ภารกิจที่ทำแล้ว</Text></View>
                   <View style={[styles.statBlock, styles.statBlockRight]}><Text style={styles.statValue}>{data.squadXp}</Text><Text style={styles.statLabel}>XP ของทีมวันนี้</Text></View>
                 </View>
                 <Text style={styles.sectionTitle}>ทำอะไรไปแล้วบ้าง</Text>
@@ -1322,6 +1361,7 @@ const styles = StyleSheet.create({
   rescue: { ...sticker, backgroundColor: theme.sticker.lime, padding: theme.space.md, paddingBottom: theme.space.md + 4, gap: 4, marginRight: 4, marginBottom: 5 },
   rescueLabel: { color: theme.color.inkSoft, fontSize: 13, lineHeight: 20, fontFamily: theme.font.strong },
   rescueTitle: { color: theme.color.ink, fontSize: 22, lineHeight: 32, fontFamily: theme.font.display },
+  rescueLink: { alignItems: 'center', marginTop: 4 },
   rescueBody: { color: theme.color.inkSoft, fontSize: 14, lineHeight: 21, fontFamily: theme.font.body, marginBottom: theme.space.sm },
   ledger: { ...sand, paddingHorizontal: theme.space.md, paddingVertical: theme.space.sm, gap: 4 },
   ledgerTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.xs },
