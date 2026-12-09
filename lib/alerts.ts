@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 
 // The time's-up alert on phones. The website uses alerts.web.ts instead.
 const ALERT_ID = 'quest-time-up';
+const BREAK_ALERT_ID = 'break-time-up';
 const CHANNEL_ID = 'quest-timer';
 
 // Show the alert even when the app is open.
@@ -36,15 +37,14 @@ function inOrder<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
-/** Sets the one alert for the running quest, replacing any earlier one. False means the player has alerts off. */
-export function scheduleTimeUpAlert(questTitle: string, endsAt: number): Promise<boolean> {
+function scheduleAlert(id: string, title: string, body: string, endsAt: number): Promise<boolean> {
   return inOrder(async () => {
-    await Notifications.cancelScheduledNotificationAsync(ALERT_ID);
+    await Notifications.cancelScheduledNotificationAsync(id);
     if (!(await isAllowed())) return false;
     if (endsAt > Date.now()) {
       await Notifications.scheduleNotificationAsync({
-        identifier: ALERT_ID,
-        content: { title: 'ครบเวลาแล้ว', body: `${questTitle}: กลับมากดทำเสร็จได้เลย`, sound: true },
+        identifier: id,
+        content: { title, body, sound: true },
         trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: endsAt, channelId: CHANNEL_ID },
       });
     }
@@ -52,6 +52,24 @@ export function scheduleTimeUpAlert(questTitle: string, endsAt: number): Promise
   });
 }
 
+function cancelAlert(id: string): Promise<void> {
+  return inOrder(() => Notifications.cancelScheduledNotificationAsync(id));
+}
+
+/** Sets the one alert for the running quest, replacing any earlier one. False means the player has alerts off. */
+export function scheduleTimeUpAlert(questTitle: string, endsAt: number): Promise<boolean> {
+  return scheduleAlert(ALERT_ID, 'ครบเวลาแล้ว', `${questTitle}: กลับมากดทำเสร็จได้เลย`, endsAt);
+}
+
 export function cancelTimeUpAlert(): Promise<void> {
-  return inOrder(() => Notifications.cancelScheduledNotificationAsync(ALERT_ID));
+  return cancelAlert(ALERT_ID);
+}
+
+/** The screen break tells a phone left face down that the break is over. */
+export function scheduleBreakAlert(endsAt: number): Promise<boolean> {
+  return scheduleAlert(BREAK_ALERT_ID, 'พักจอครบแล้ว', 'เก่งมาก กลับมาเลือกว่าจะทำอะไรต่อได้เลย', endsAt);
+}
+
+export function cancelBreakAlert(): Promise<void> {
+  return cancelAlert(BREAK_ALERT_ID);
 }

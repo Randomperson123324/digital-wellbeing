@@ -6,3 +6,11 @@ export function scheduleTimeUpAlert(_questTitle: string, _endsAt: number): Promi
 export function cancelTimeUpAlert(): Promise<void> {
   return Promise.resolve();
 }
+
+export function scheduleBreakAlert(_endsAt: number): Promise<boolean> {
+  return Promise.resolve(true);
+}
+
+export function cancelBreakAlert(): Promise<void> {
+  return Promise.resolve();
+}
