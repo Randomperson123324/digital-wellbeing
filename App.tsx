@@ -28,12 +28,15 @@ import { interests, interestLabels, theme, type Interest } from './theme';
 import { planOptions, quests, recommendQuest, triggerLabels, triggers, triggerWhen, type Quest, type Trigger } from './quests';
 import * as sync from './lib/sync';
 import { MemberCard, ProfileSection } from './components/Profile';
+import { ZenScreen, ZEN_MINUTES, type ZenMinutes } from './components/Zen';
 import { addToStats, badges, cardFrom, defaultCard, earnedBadges, emptyStats, isBadgeId, levelFor, statsFrom, type BadgeId, type Member, type PlayerCard, type Stats } from './rewards';
 
 type Tab = 'today' | 'squad' | 'progress';
 type Mode = 'demo' | 'online';
 /** The quest being timed. `endsAt` is on this phone's clock; `mode` keeps a demo timer out of online mode. */
 type Running = { questId: string; endsAt: number; mode: Mode };
+/** A screen break (พักจอ). Separate from `running`: a break never touches a quest or XP. */
+type Zen = { endsAt: number; minutes: ZenMinutes; mode: Mode };
 type FeatherIcon = keyof typeof Feather.glyphMap;
 type StoredState = {
   /** Old installs have no mode: they load as 'demo'. */
@@ -56,6 +59,8 @@ type StoredState = {
   trigger: Trigger | '';
   planQuestId: string;
   running: Running | null;
+  /** Old installs have none. */
+  zen: Zen | null;
   /** Lifetime counters for badges (demo mode; online asks the server). */
   stats: Stats;
   card: PlayerCard;
@@ -84,6 +89,7 @@ const DEFAULTS: StoredState = {
   trigger: '',
   planQuestId: '',
   running: null,
+  zen: null,
   stats: emptyStats,
   card: defaultCard,
 };
@@ -94,6 +100,15 @@ const findQuest = (id: unknown) => quests.find((item) => item.id === id);
 const runningFrom = (value: unknown): Running | null => {
   const saved = value as Running | null | undefined;
   return saved && findQuest(saved.questId) && Number.isFinite(saved.endsAt) && (saved.mode === 'demo' || saved.mode === 'online') ? saved : null;
+};
+/** HH:MM on this phone's clock. Done by hand because Thai time formatting is missing on some Android builds. */
+const clockTime = (iso: string) => {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '' : `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+};
+const zenFrom = (value: unknown): Zen | null => {
+  const saved = value as Zen | null | undefined;
+  return saved && Number.isFinite(saved.endsAt) && (ZEN_MINUTES as readonly unknown[]).includes(saved.minutes) && (saved.mode === 'demo' || saved.mode === 'online') ? saved : null;
 };
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 const badgeNote = (ids: BadgeId[]) => ids.map((id) => `ได้เหรียญใหม่: ${badges.find((badge) => badge.id === id)!.label}`);
@@ -142,7 +157,7 @@ export default function App() {
   const [data, setData] = useState<StoredState>(DEFAULTS);
   const [ready, setReady] = useState(false);
   const [tab, setTab] = useState<Tab>('today');
-  const [screen, setScreen] = useState<'tabs' | 'tutorial' | 'onboarding' | 'plan' | 'usage' | 'quest' | 'connect'>('tutorial');
+  const [screen, setScreen] = useState<'tabs' | 'tutorial' | 'onboarding' | 'plan' | 'usage' | 'quest' | 'zen' | 'connect'>('tutorial');
   const [selectedInterests, setSelectedInterests] = useState<Interest[]>(['Art', 'Walking']);
   const [selectedTrigger, setSelectedTrigger] = useState<Trigger | ''>('');
   // Where the plan screen was opened from: onboarding already asked for the trigger.
@@ -161,6 +176,9 @@ export default function App() {
   const [savingCard, setSavingCard] = useState(false);
   const progressSeq = useRef(0);
   const [friendsNow, setFriendsNow] = useState<sync.SquadNow[]>([]);
+  const [friendsZen, setFriendsZen] = useState<sync.SquadZen[]>([]);
+  // Zen calls run one after another, so a stop never overtakes its start.
+  const zenQueue = useRef<Promise<unknown>>(Promise.resolve());
   const [dismissedFriends, setDismissedFriends] = useState<string[]>([]);
   const [minutesInput, setMinutesInput] = useState(String(DEFAULTS.usage));
   const [goalInput, setGoalInput] = useState(String(DEFAULTS.goal));
@@ -194,7 +212,7 @@ export default function App() {
         const mode: Mode = saved.mode === 'online' ? 'online' : 'demo';
         const trigger = isTrigger(saved.trigger) ? saved.trigger : '';
         const planQuestId = findQuest(saved.planQuestId)?.id ?? '';
-        setData({ ...DEFAULTS, ...saved, mode, trigger, planQuestId, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0, running: runningFrom(saved.running), stats: statsFrom(saved.stats), card: cardFrom(saved.card) });
+        setData({ ...DEFAULTS, ...saved, mode, trigger, planQuestId, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0, running: runningFrom(saved.running), zen: zenFrom(saved.zen), stats: statsFrom(saved.stats), card: cardFrom(saved.card) });
         setSelectedInterests(saved.interests?.length ? saved.interests : ['Art', 'Walking']);
         setSelectedTrigger(trigger);
         setGoalInput(String(saved.goal ?? DEFAULTS.goal));
@@ -224,7 +242,7 @@ export default function App() {
   const pageKey = page === 'tabs' ? `tabs-${tab}` : page;
   const previousPage = useRef(pageKey);
   const tabOrder = ['tabs-today', 'tabs-squad', 'tabs-progress'];
-  const isDeep = (key: string) => key === 'usage' || key === 'quest' || key === 'plan';
+  const isDeep = (key: string) => key === 'usage' || key === 'quest' || key === 'plan' || key === 'zen';
   const from = previousPage.current === pageKey ? 0
     : isDeep(pageKey) ? 1
     : previousPage.current === 'plan' && pageKey === 'onboarding' ? -1
@@ -272,6 +290,23 @@ export default function App() {
     const timer = setInterval(refresh, FRIENDS_REFRESH_MS);
     return () => { active = false; clearInterval(timer); setFriendsNow([]); };
   }, [watchFriends]);
+
+  // Teammates on a break, asked when the Team tab appears and then every 30 seconds. Errors are ignored:
+  // before supabase/zen-mode.sql has been run this simply shows nobody.
+  const watchZen = pageKey === 'tabs-squad' && online && Boolean(data.squadName);
+  useEffect(() => {
+    if (!watchZen) return;
+    let active = true;
+    const refresh = () => {
+      if (AppState.currentState === 'background') return;
+      runOnline(() => sync.getSquadZen())
+        .then((rows) => { if (active) setFriendsZen(rows); })
+        .catch(() => { if (active) setFriendsZen([]); });
+    };
+    refresh();
+    const timer = setInterval(refresh, FRIENDS_REFRESH_MS);
+    return () => { active = false; clearInterval(timer); setFriendsZen([]); };
+  }, [watchZen]);
   // Online never shows the sample minutes: until the player logs real time, today is 0 and labelled 'not logged'.
   const usageNow = online && data.usageIsSample ? 0 : data.usage;
   const overGoal = usageNow > data.goal;
@@ -286,6 +321,9 @@ export default function App() {
   const running = data.running && data.running.mode === data.mode ? data.running : null;
   const runningQuest = running ? findQuest(running.questId) : undefined;
   const secondsLeft = running ? Math.max(0, Math.ceil((running.endsAt - Date.now()) / 1000)) : 0;
+  // A break is kept per mode, like a quest timer. Once its time is up it no longer blocks a quest.
+  const zen = data.zen && data.zen.mode === data.mode ? data.zen : null;
+  const zenActive = Boolean(zen && Date.now() < zen.endsAt);
   useEffect(() => {
     if (!running) return;
     const redraw = () => setTick((value) => value + 1);
@@ -553,7 +591,8 @@ export default function App() {
   };
 
   const startQuest = (target: Quest) => {
-    if (running || startingRef.current) return;
+    const breakNow = dataRef.current.zen;
+    if (running || startingRef.current || (breakNow && breakNow.mode === data.mode && Date.now() < breakNow.endsAt)) return;
     const mode = data.mode;
     const fullTime = target.duration * 60000;
     const begin = (ms: number) => setData((current) => ({ ...current, running: { questId: target.id, endsAt: Date.now() + ms, mode } }));
@@ -582,6 +621,30 @@ export default function App() {
   };
 
   const leaveQuest = () => setScreen('tabs');
+
+  const openZen = () => {
+    setErrors({});
+    setScreen('zen');
+  };
+
+  // Online the server is told too, so teammates can see the break. The phone's clock stays the truth for
+  // this phone, and a failed call is ignored: a break is never blocked by the network or a missing SQL file.
+  const syncZen = (task: () => Promise<unknown>) => {
+    const result = zenQueue.current.then(() => runOnline(task));
+    zenQueue.current = result.catch(() => undefined);
+  };
+
+  // A quest cannot be running at the same time.
+  const startZen = (minutes: ZenMinutes) => {
+    if (running) return;
+    setData((current) => ({ ...current, zen: { endsAt: Date.now() + minutes * 60000, minutes, mode: current.mode } }));
+    if (online) syncZen(() => sync.startZen(minutes));
+  };
+
+  const stopZen = () => {
+    setData((current) => ({ ...current, zen: null }));
+    if (online) syncZen(() => sync.stopZen());
+  };
 
   const cancelQuest = () => {
     setData((current) => ({ ...current, running: null }));
@@ -810,6 +873,15 @@ export default function App() {
           </View>
           <Button label="บันทึกเวลา" icon="check" onPress={saveUsage} />
         </ScrollView>
+      ) : screen === 'zen' ? (
+        <ZenScreen
+          endsAt={zen ? zen.endsAt : null}
+          blocked={running && runningQuest ? `กำลังทำ${runningQuest.title}อยู่ ทำได้ทีละอย่างนะ` : undefined}
+          sharedNote={online && data.squadName ? 'เพื่อนในทีมเห็นชื่อคุณและเวลาที่พักจบ' : undefined}
+          onStart={startZen}
+          onStop={stopZen}
+          onBack={() => setScreen('tabs')}
+        />
       ) : screen === 'quest' && viewedQuest ? (
         <ScrollView contentContainerStyle={styles.screenContent}>
           <BackButton label="กลับหน้าเดิม" onPress={leaveQuest} />
@@ -849,6 +921,14 @@ export default function App() {
                 <View style={styles.flexOne}><Text style={styles.fieldLabel}>กำลังทำภารกิจอื่นอยู่</Text><Text style={styles.noteBandText}>{runningQuest.title} ทำได้ทีละอย่างนะ</Text></View>
               </View>
               <Button label="กลับไปที่ภารกิจ" icon="arrow-right" onPress={() => openQuest(runningQuest)} />
+            </>
+          ) : zenActive ? (
+            <>
+              <View style={styles.noteBand}>
+                <Feather name="clock" size={19} color={theme.color.ink} />
+                <View style={styles.flexOne}><Text style={styles.fieldLabel}>กำลังพักจออยู่</Text><Text style={styles.noteBandText}>พักให้จบก่อน แล้วค่อยเริ่มภารกิจนะ</Text></View>
+              </View>
+              <Button label="กลับไปที่พักจอ" icon="arrow-right" onPress={openZen} />
             </>
           ) : (
             <>
@@ -893,6 +973,7 @@ export default function App() {
                 <View style={styles.buttonRow}>
                   <View style={styles.rowItem}><Button label={todayPlan ? 'เปลี่ยนแผน' : 'ตั้งแผนพักจอ'} icon={todayPlan ? 'repeat' : 'flag'} variant="secondary" onPress={openPlan} /></View>
                   <View style={styles.rowItem}><Button label="สุ่มภารกิจ" icon="shuffle" variant="secondary" onPress={() => openRandomQuest(quest.id)} /></View>
+                  <View style={styles.rowItem}><Button label={zenActive ? 'กลับไปที่พักจอ' : 'พักจอ'} icon="moon" variant="secondary" onPress={openZen} /></View>
                 </View>
                   </>
                 )}
@@ -972,6 +1053,15 @@ export default function App() {
                   <View style={styles.squadRule} />
                   <View style={styles.squadPanelTop}><Text style={styles.cardLabel}>สมาชิกในทีม</Text>{online && <Text style={styles.memberLabel}>{data.squadMembers} คน</Text>}</View>
                   {(online && members?.length ? members : [myMember]).map((member, index) => <MemberCard key={`${member.name}-${index}`} member={member} />)}
+                  {(online ? friendsZen.length > 0 : true) && (
+                    <>
+                      <View style={styles.squadRule} />
+                      <View style={styles.squadPanelTop}><Text style={styles.cardLabel}>กำลังพักจอ</Text>{!online && <View style={styles.samplePill}><Text style={styles.sampleText}>ตัวอย่าง</Text></View>}</View>
+                      {online
+                        ? friendsZen.map((friend, index) => <Text key={`${friend.name}-${index}`} style={styles.teaserBody}>{`${friend.name} พักจอถึง ${clockTime(friend.endsAt)}`}</Text>)
+                        : <Text style={styles.teaserBody}>เพื่อนสมมติกำลังพักจออยู่ เพื่อนในทีมจริงจะเห็นแบบนี้</Text>}
+                    </>
+                  )}
                   {online && (
                     <>
                       <Button label="ออกจากทีม" icon="log-out" variant="secondary" onPress={leaveSquad} disabled={squadBusy} />

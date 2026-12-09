@@ -32,6 +32,9 @@ export type RemoteState = {
 /** Teammates (never the caller) doing one quest right now. */
 export type SquadNow = { questId: string; friendCount: number; latestStarted: string };
 
+/** A teammate (never the caller) on a screen break. `endsAt` is an ISO time. */
+export type SquadZen = { name: string; endsAt: string };
+
 export type CompleteResult = { xpEarned: number; totalXp: number; squadBonus: number; squadXp: number | null };
 
 export type SyncErrorCode =
@@ -346,6 +349,30 @@ export async function getSquadNow(): Promise<SquadNow[]> {
   const data = await run(db.rpc('get_squad_now'));
   const rows = (data ?? []) as { quest_id: string; friend_count: number; latest_started: string }[];
   return rows.map((row) => ({ questId: row.quest_id, friendCount: row.friend_count, latestStarted: row.latest_started }));
+}
+
+// Screen breaks (database side: supabase/zen-mode.sql). A break gives no XP. Every call throws SyncError,
+// and fails the same way until that file has been run, so callers must treat it as optional.
+
+export async function startZen(minutes: number): Promise<void> {
+  const db = client();
+  await requireUserId();
+  await run(db.rpc('start_zen', { minutes }));
+}
+
+export async function stopZen(): Promise<void> {
+  const db = client();
+  await requireUserId();
+  await run(db.rpc('stop_zen'));
+}
+
+/** Teammates on a break right now, soonest to finish first. Empty when nobody is, or the caller has no team. */
+export async function getSquadZen(): Promise<SquadZen[]> {
+  const db = client();
+  await requireUserId();
+  const data = await run(db.rpc('get_squad_zen'));
+  const rows = (data ?? []) as { display_name: string; ends_at: string }[];
+  return rows.map((row) => ({ name: row.display_name, endsAt: row.ends_at }));
 }
 
 // Levels, badges and looks (database side: supabase/rewards-and-timer.sql).
