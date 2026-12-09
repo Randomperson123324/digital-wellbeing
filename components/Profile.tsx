@@ -1,5 +1,3 @@
-/* Hallmark · shape: app screen · scope: app · theme: Atelier (see theme.ts) · redesign: full · v2.0.0 */
-/* Hallmark · waive 26b · Tap takes pressed and disabled props and draws them in StyleSheet · the profile editor follows App.tsx: states drawn in code, not pseudo-classes */
 import { Feather } from '@expo/vector-icons';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, type AccessibilityState, type StyleProp, type ViewStyle } from 'react-native';
@@ -340,23 +338,21 @@ function ErrorText({ message }: { message?: string }) {
   return message ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{message}</Text> : null;
 }
 
-// Card stock (Atelier): cotton, a hairline edge, lit from the top left. The player's card colour sits on it.
+// Rounded cards with a soft lift. The player's card colour sits on it.
 const sticker = {
   borderRadius: theme.radius.card,
-  borderWidth: 1,
-  borderColor: theme.color.cardEdge,
   boxShadow: theme.shadow.card,
 } as const;
 
 const styles = StyleSheet.create({
   section: { gap: theme.space.md },
   sticker,
-  panel: { ...sticker, padding: theme.space.lg, backgroundColor: theme.color.paperLift, gap: theme.space.sm },
+  panel: { ...sticker, padding: theme.space.lg, backgroundColor: theme.tint.sky, boxShadow: 'none', gap: theme.space.sm },
   levelTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.sm },
   levelTitle: { color: theme.color.ink, fontSize: 22, lineHeight: 32, fontFamily: theme.font.display },
-  xpTotal: { color: theme.color.ink, fontSize: 34, lineHeight: 46, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
-  track: { height: 3, backgroundColor: theme.color.paperDeep, overflow: 'hidden' },
-  fill: { height: '100%', backgroundColor: theme.color.accent },
+  xpTotal: { color: theme.tint.skyDeep, fontSize: 34, lineHeight: 46, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
+  track: { height: 12, borderRadius: theme.radius.round, backgroundColor: theme.color.paperLift, overflow: 'hidden' },
+  fill: { height: '100%', borderRadius: theme.radius.round, backgroundColor: theme.tint.skyDeep },
   helper: { color: theme.color.muted, fontSize: 14, lineHeight: 21, fontFamily: theme.font.body },
   profileCard: { alignItems: 'center', padding: theme.space.md, gap: 4 },
   profileName: { maxWidth: '100%', textAlign: 'center', fontSize: 26, lineHeight: 38, fontFamily: theme.font.display },
@@ -370,22 +366,22 @@ const styles = StyleSheet.create({
   avatarRing: { flex: 1, borderWidth: 4, overflow: 'hidden' },
   avatarFace: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.round, borderWidth: 1, borderColor: theme.color.ink, backgroundColor: theme.color.paperAlt },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.xs },
-  pill: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 3, borderRadius: theme.radius.control, borderWidth: 1, borderColor: theme.color.rule, backgroundColor: theme.color.paperLift },
+  pill: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 3, borderRadius: theme.radius.round, backgroundColor: theme.tint.lemon },
   pillText: { flexShrink: 1, color: theme.color.ink, fontSize: 13, lineHeight: 19, fontFamily: theme.font.body },
   picker: { gap: theme.space.xs },
   label: { color: theme.color.ink, fontSize: 14, lineHeight: 21, fontFamily: theme.font.strong },
-  input: { minHeight: 48, width: '100%', paddingHorizontal: theme.space.md, borderWidth: 1, borderColor: theme.color.inkSoft, borderRadius: theme.radius.field, backgroundColor: theme.color.paperLift, color: theme.color.ink, fontSize: 17, fontFamily: theme.font.body },
-  chosen: { borderColor: theme.color.ink, borderWidth: 1.5, backgroundColor: theme.color.paperLift },
+  input: { minHeight: 50, width: '100%', paddingHorizontal: theme.space.md, borderWidth: 2, borderColor: theme.color.rule, borderRadius: theme.radius.field, backgroundColor: theme.color.paperLift, color: theme.color.ink, fontSize: 17, fontFamily: theme.font.body },
+  chosen: { borderColor: theme.tint.mintDeep, borderWidth: 2, backgroundColor: theme.tint.mint },
   onlineNote: { color: theme.color.muted, fontSize: 14, lineHeight: 21, textAlign: 'center', fontFamily: theme.font.body },
-  segments: { flexDirection: 'row', gap: 4, padding: 3, borderRadius: theme.radius.control, borderWidth: 1, borderColor: theme.color.rule },
+  segments: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: theme.radius.round, backgroundColor: theme.color.paperLift },
   segment: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.control },
-  segmentOn: { backgroundColor: theme.color.ink },
+  segmentOn: { backgroundColor: theme.color.accent },
   segmentTextOn: { color: theme.color.white },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.xs },
-  tile: { width: '31%', flexGrow: 1, maxWidth: '33%', minHeight: 76, alignItems: 'center', justifyContent: 'center', gap: 4, padding: 6, borderRadius: theme.radius.field, borderWidth: 1, borderColor: theme.color.rule, backgroundColor: theme.color.paperLift },
+  tile: { width: '31%', flexGrow: 1, maxWidth: '33%', minHeight: 76, alignItems: 'center', justifyContent: 'center', gap: 4, padding: 6, borderRadius: theme.radius.field, borderWidth: 2, borderColor: 'transparent', backgroundColor: theme.color.paperLift },
   tileLocked: { backgroundColor: theme.color.paperAlt },
   tileText: { color: theme.color.ink, fontSize: 14, lineHeight: 20, textAlign: 'center', fontFamily: theme.font.body },
-  badgeTile: { width: '47%', flexGrow: 1, minHeight: 92, gap: 2, padding: theme.space.sm, borderRadius: theme.radius.field, borderWidth: 1, borderColor: theme.color.rule, backgroundColor: theme.color.paperLift },
+  badgeTile: { width: '47%', flexGrow: 1, minHeight: 92, gap: 2, padding: theme.space.sm, borderRadius: theme.radius.field, backgroundColor: theme.tint.sky },
   lockLine: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   badgeTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   swatch: { width: 18, height: 18, borderRadius: theme.radius.round, borderWidth: 1, borderColor: theme.color.ink },
@@ -394,9 +390,9 @@ const styles = StyleSheet.create({
   locked: { opacity: 0.55 },
   note: { color: theme.color.warning, fontSize: 14, lineHeight: 21, fontFamily: theme.font.medium },
   error: { color: theme.color.warning, fontSize: 14, lineHeight: 21, fontFamily: theme.font.medium },
-  primaryButton: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.md, borderRadius: theme.radius.control, borderWidth: 1, borderColor: theme.color.ink, backgroundColor: theme.color.ink },
+  primaryButton: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.md, borderRadius: theme.radius.control, borderWidth: 2, borderColor: theme.color.accent, backgroundColor: theme.color.accent },
   primaryText: { flexShrink: 1, color: theme.color.white, fontSize: 16, fontFamily: theme.font.strong },
-  secondaryButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, borderRadius: theme.radius.control, borderWidth: 1, borderColor: theme.color.ink, backgroundColor: 'transparent' },
+  secondaryButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, borderRadius: theme.radius.control, borderWidth: 2, borderColor: theme.color.ink, backgroundColor: theme.color.paperLift },
   secondaryText: { color: theme.color.ink, fontSize: 16, fontFamily: theme.font.strong },
   pressed: { opacity: 0.8 },
   focused: { outlineColor: theme.color.focus, outlineStyle: 'solid', outlineWidth: 2 },
