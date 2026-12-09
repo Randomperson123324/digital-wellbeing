@@ -71,3 +71,20 @@ jobs:
             --title "AETHER LINK APK #$GITHUB_RUN_NUMBER ($GITHUB_REF_NAME)" \
             --notes "Android test build from $GITHUB_REF_NAME, commit ${GITHUB_SHA::7}." \
             "${kind[@]}"
+
+          # Keep one pre-release per branch: delete this branch's older test builds.
+          # Main releases are never touched.
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            gh release list --repo "$GITHUB_REPOSITORY" --limit 300 \
+              --json tagName,name,isPrerelease \
+              --jq '.[] | select(.isPrerelease) | [.tagName, .name] | @tsv' |
+            while IFS=$'\t' read -r tag name; do
+              [ "$tag" = "apk-$GITHUB_RUN_NUMBER" ] && continue
+              case "$name" in
+                *"($GITHUB_REF_NAME)")
+                  echo "Deleting old test build $tag: $name"
+                  gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+                  ;;
+              esac
+            done
+          fi
