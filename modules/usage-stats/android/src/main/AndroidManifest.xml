@@ -1,0 +1,28 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- The scroll helper: a foreground service that checks feed-app time once a minute, and a Quick Settings tile. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+  <application>
+    <service
+      android:name="com.aetherlink.usagestats.ScrollWatchService"
+      android:exported="false"
+      android:foregroundServiceType="specialUse">
+      <property
+        android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="Digital wellbeing: checks once a minute how long the user has been in feed apps they chose, and shows a gentle reminder to take a break. Started and stopped by the user." />
+    </service>
+
+    <service
+      android:name="com.aetherlink.usagestats.PauseTileService"
+      android:exported="true"
+      android:icon="@drawable/aether_nudge_icon"
+      android:label="ช่วยฉันหยุดไถ"
+      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+      </intent-filter>
+    </service>
+  </application>
+</manifest>

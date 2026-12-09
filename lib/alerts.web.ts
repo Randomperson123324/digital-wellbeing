@@ -14,3 +14,7 @@ export function scheduleBreakAlert(_endsAt: number): Promise<boolean> {
 export function cancelBreakAlert(): Promise<void> {
   return Promise.resolve();
 }
+
+export function askNotificationPermission(): Promise<boolean> {
+  return Promise.resolve(false);
+}

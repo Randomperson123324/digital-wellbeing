@@ -73,3 +73,8 @@ export function scheduleBreakAlert(endsAt: number): Promise<boolean> {
 export function cancelBreakAlert(): Promise<void> {
   return cancelAlert(BREAK_ALERT_ID);
 }
+
+/** Asks once for notification permission (Android 13+ and iPhone). True when notifications may show. */
+export function askNotificationPermission(): Promise<boolean> {
+  return isAllowed().catch(() => false);
+}

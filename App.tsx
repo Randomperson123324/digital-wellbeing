@@ -28,6 +28,8 @@ import { cancelBreakAlert, cancelTimeUpAlert, scheduleBreakAlert, scheduleTimeUp
 import { MemberCard, ProfileSection } from './components/Profile';
 import { ZenScreen, ZEN_MINUTES, type ZenMinutes } from './components/Zen';
 import { PauseScreen } from './components/Pause';
+import { applyNudge, DEFAULT_NUDGE, feedsOf, NudgeSettingsScreen, nudgeFrom, type NudgeSettings } from './components/NudgeSettings';
+import * as usageStats from './modules/usage-stats';
 import { UsageTestScreen } from './components/UsageTest';
 import { LockTest, lockTestOn } from './components/LockTest';
 import { addToStats, badges, cardFrom, defaultCard, earnedBadges, emptyStats, isBadgeId, levelFor, statsFrom, type BadgeId, type Member, type PlayerCard, type Stats } from './rewards';
@@ -69,6 +71,11 @@ type StoredState = {
   stopsTotal: number;
   /** Wave sound on the pause screen. Off by default. */
   pauseSound: boolean;
+  /** The scroll helper's settings (Android). The watcher itself keeps a copy on the phone. */
+  nudge: NudgeSettings;
+  /** Today's finished pauses that began from a nudge, and when each pause today finished (for time won back). */
+  nudgeStopsToday: number;
+  stopTimesToday: number[];
   /** Lifetime counters for badges (demo mode; online asks the server). */
   stats: Stats;
   card: PlayerCard;
@@ -101,6 +108,9 @@ const DEFAULTS: StoredState = {
   stopsToday: 0,
   stopsTotal: 0,
   pauseSound: false,
+  nudge: DEFAULT_NUDGE,
+  nudgeStopsToday: 0,
+  stopTimesToday: [],
   stats: emptyStats,
   card: defaultCard,
 };
@@ -172,8 +182,9 @@ export default function App() {
   const [data, setData] = useState<StoredState>(DEFAULTS);
   const [ready, setReady] = useState(false);
   const [linkTick, setLinkTick] = useState(0);
+  const pauseFrom = useRef('app');
   const [tab, setTab] = useState<Tab>('today');
-  const [screen, setScreen] = useState<'tabs' | 'tutorial' | 'onboarding' | 'plan' | 'usage' | 'quest' | 'zen' | 'pause' | 'usageTest' | 'connect'>('tutorial');
+  const [screen, setScreen] = useState<'tabs' | 'tutorial' | 'onboarding' | 'plan' | 'usage' | 'quest' | 'zen' | 'pause' | 'nudgeSettings' | 'usageTest' | 'connect'>('tutorial');
   const [selectedInterests, setSelectedInterests] = useState<Interest[]>(['Art', 'Walking']);
   const [selectedTrigger, setSelectedTrigger] = useState<Trigger | ''>('');
   // Where the plan screen was opened from: onboarding already asked for the trigger.
@@ -228,7 +239,7 @@ export default function App() {
         const mode: Mode = saved.mode === 'online' ? 'online' : 'demo';
         const trigger = isTrigger(saved.trigger) ? saved.trigger : '';
         const planQuestId = findQuest(saved.planQuestId)?.id ?? '';
-        setData({ ...DEFAULTS, ...saved, mode, trigger, planQuestId, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0, running: runningFrom(saved.running), zen: zenFrom(saved.zen), stopsToday: currentDay ? countFrom(saved.stopsToday) : 0, stopsTotal: countFrom(saved.stopsTotal), pauseSound: saved.pauseSound === true, stats: statsFrom(saved.stats), card: cardFrom(saved.card) });
+        setData({ ...DEFAULTS, ...saved, mode, trigger, planQuestId, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0, running: runningFrom(saved.running), zen: zenFrom(saved.zen), stopsToday: currentDay ? countFrom(saved.stopsToday) : 0, stopsTotal: countFrom(saved.stopsTotal), pauseSound: saved.pauseSound === true, nudge: nudgeFrom(saved.nudge), nudgeStopsToday: currentDay ? countFrom(saved.nudgeStopsToday) : 0, stopTimesToday: currentDay && Array.isArray(saved.stopTimesToday) ? saved.stopTimesToday.filter((at) => typeof at === 'number' && Number.isFinite(at)) : [], stats: statsFrom(saved.stats), card: cardFrom(saved.card) });
         setSelectedInterests(saved.interests?.length ? saved.interests : ['Art', 'Walking']);
         setSelectedTrigger(trigger);
         setGoalInput(String(saved.goal ?? DEFAULTS.goal));
@@ -267,7 +278,7 @@ export default function App() {
   const pageKey = page === 'tabs' ? `tabs-${tab}` : page;
   const previousPage = useRef(pageKey);
   const tabOrder = ['tabs-today', 'tabs-squad', 'tabs-progress'];
-  const isDeep = (key: string) => key === 'usage' || key === 'quest' || key === 'plan' || key === 'zen' || key === 'pause' || key === 'usageTest';
+  const isDeep = (key: string) => key === 'usage' || key === 'quest' || key === 'plan' || key === 'zen' || key === 'pause' || key === 'nudgeSettings' || key === 'usageTest';
   const from = previousPage.current === pageKey ? 0
     : isDeep(pageKey) ? 1
     : previousPage.current === 'plan' && pageKey === 'onboarding' ? -1
@@ -457,6 +468,32 @@ export default function App() {
       .catch(() => undefined);
   };
   const onProgress = pageKey === 'tabs-progress';
+  const [wonBackFeed, setWonBackFeed] = useState<number | null>(null);
+  const [nudgeCount, setNudgeCount] = useState(0);
+  const questMinutes = data.completed.reduce((sum, entry) => sum + (quests.find((item) => item.title === entry.title)?.duration ?? 0), 0);
+  useEffect(() => {
+    if (!onProgress) return;
+    setNudgeCount(usageStats.getNudgeCounts().today);
+    if (!usageStats.isSupported || !usageStats.hasAccess() || data.stopTimesToday.length === 0) { setWonBackFeed(null); return; }
+    let active = true;
+    const now = Date.now();
+    // Each stop opens a 30-minute window; windows that overlap are joined, so no minute counts twice.
+    const windows: [number, number][] = [];
+    for (const at of [...data.stopTimesToday].sort((a, b) => a - b)) {
+      const end = Math.min(at + 30 * 60000, now);
+      const last = windows[windows.length - 1];
+      if (last && at <= last[1]) last[1] = Math.max(last[1], end); else windows.push([at, end]);
+    }
+    const feeds = feedsOf(data.nudge);
+    Promise.all(windows.map(([from, to]) => usageStats.getFeedMs(feeds, from, to).then((feedMs) => Math.max(0, to - from - feedMs))))
+      .then((parts) => { if (active) setWonBackFeed(Math.round(parts.reduce((a, b) => a + b, 0) / 60000)); })
+      .catch(() => { if (active) setWonBackFeed(null); });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onProgress, data.stopTimesToday.length]);
+  const wonBack = wonBackFeed === null
+    ? { minutes: questMinutes, note: usageStats.isSupported ? 'นับจากภารกิจที่ทำ เปิดตัวช่วยหยุดไถเพื่อนับเวลาหลังหยุดไถด้วย' : 'นับจากภารกิจที่ทำ' }
+    : { minutes: wonBackFeed + questMinutes, note: 'นับจากเวลาที่ไม่ได้กลับไปไถ 30 นาทีหลังหยุด รวมกับภารกิจที่ทำ' };
   useEffect(() => {
     if (ready && online) refreshProgress();
   }, [ready, online, onProgress]);
@@ -660,7 +697,8 @@ export default function App() {
 
   const leaveQuest = () => setScreen('tabs');
 
-  const openPause = () => {
+  const openPause = (from = 'app') => {
+    pauseFrom.current = from;
     setErrors({});
     setScreen('pause');
   };
@@ -678,6 +716,8 @@ export default function App() {
       ...current,
       stopsToday: current.stopsToday + 1,
       stopsTotal: current.stopsTotal + 1,
+      nudgeStopsToday: pauseFrom.current === 'nudge' ? current.nudgeStopsToday + 1 : current.nudgeStopsToday,
+      stopTimesToday: [...current.stopTimesToday, Date.now()].slice(-50),
       xp: current.mode === 'demo' ? current.xp + PAUSE_XP : current.xp,
     }));
   };
@@ -686,9 +726,22 @@ export default function App() {
     const url = pendingLink.current;
     if (!ready || !url) return;
     pendingLink.current = null;
-    if (isPauseLink(url)) openPause();
+    if (isPauseLink(url)) openPause(/[?&]from=([a-z]+)/i.exec(url)?.[1] ?? 'link');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, linkTick]);
+
+  const changeNudge = (next: NudgeSettings) => setData((current) => ({ ...current, nudge: next }));
+
+  // After a restart of the phone or the app, the watcher comes back if it was on.
+  useEffect(() => {
+    if (ready && data.nudge.enabled && usageStats.isSupported && !applyNudge(data.nudge)) changeNudge({ ...data.nudge, enabled: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
+
+  useEffect(() => {
+    if (!ready) return;
+    usageStats.setBusyUntil(Math.max(running?.endsAt ?? 0, zen?.endsAt ?? 0));
+  }, [ready, running?.endsAt, zen?.endsAt]);
 
   const openZen = () => {
     setErrors({});
@@ -945,6 +998,8 @@ export default function App() {
         </ScrollView>
       ) : screen === 'usageTest' ? (
         <UsageTestScreen onBack={() => setScreen('tabs')} />
+      ) : screen === 'nudgeSettings' ? (
+        <NudgeSettingsScreen settings={data.nudge} onChange={changeNudge} onBack={() => setScreen('tabs')} />
       ) : screen === 'pause' ? (
         <PauseScreen
           onFinished={finishPause}
@@ -1048,11 +1103,19 @@ export default function App() {
                       ? <Button label="กลับไปที่พักจอ" icon="moon" onPress={openZen} />
                       : (
                         <>
-                          <Button label="ช่วยฉันหยุดไถ" icon="pause" onPress={openPause} />
+                          <Button label="ช่วยฉันหยุดไถ" icon="pause" onPress={() => openPause()} />
                           <View style={styles.rescueLink}><TextButton label="หรือพักจอยาว 15–60 นาที" icon="moon" onPress={openZen} /></View>
                         </>
                       )}
                 </View>
+
+                {usageStats.isSupported && (
+                  <Pressable accessibilityRole="button" onFocus={() => setFocusedField('nudge')} onBlur={() => setFocusedField(null)} onPress={() => setScreen('nudgeSettings')} style={({ pressed }) => [styles.nudgeRow, pressed && styles.pressed, focusedField === 'nudge' && styles.focused]}>
+                    <View style={styles.teaserBadge}><Feather name="bell" size={18} color={theme.color.ink} /></View>
+                    <View style={styles.flexOne}><Text style={styles.teaserTitle}>ตัวช่วยหยุดไถ: {data.nudge.enabled ? 'เปิดอยู่' : 'ปิดอยู่'}</Text><Text style={styles.teaserBody}>{data.nudge.enabled ? `สะกิดเมื่อไถติดกัน ${data.nudge.thresholdMin} นาที` : 'ให้แอปสะกิดตอนเผลอไถ'}</Text></View>
+                    <Feather name="chevron-right" size={18} color={theme.color.inkSoft} />
+                  </Pressable>
+                )}
 
                 <View style={styles.ledger}>
                   <View style={styles.ledgerTop}>
@@ -1184,6 +1247,11 @@ export default function App() {
                   <View style={styles.statBlock}><Text style={styles.statValue}>{data.stopsToday}</Text><Text style={styles.statLabel}>หยุดไถได้วันนี้</Text></View>
                   <View style={[styles.statBlock, styles.statBlockRight]}><Text style={styles.statValue}>{data.completed.length}</Text><Text style={styles.statLabel}>ภารกิจที่ทำแล้ว</Text></View>
                   <View style={[styles.statBlock, styles.statBlockRight]}><Text style={styles.statValue}>{data.squadXp}</Text><Text style={styles.statLabel}>XP ของทีมวันนี้</Text></View>
+                </View>
+                <View style={styles.stopRecord}>
+                  <Text style={styles.stopRecordTitle}>วันนี้ได้เวลาคืนมา {wonBack.minutes} นาที</Text>
+                  <Text style={styles.helper}>{wonBack.note}</Text>
+                  {usageStats.isSupported && data.nudge.enabled && <Text style={styles.teaserBody}>หยุดไถได้ {data.nudgeStopsToday} จาก {nudgeCount} ครั้งที่แอปสะกิด</Text>}
                 </View>
                 <Text style={styles.sectionTitle}>ทำอะไรไปแล้วบ้าง</Text>
                 {data.completed.length ? [...data.completed].reverse().map((entry, index) => (
@@ -1391,6 +1459,9 @@ const styles = StyleSheet.create({
   rescue: { ...sticker, backgroundColor: theme.sticker.lime, padding: theme.space.md, paddingBottom: theme.space.md + 4, gap: 4, marginRight: 4, marginBottom: 5 },
   rescueLabel: { color: theme.color.inkSoft, fontSize: 13, lineHeight: 20, fontFamily: theme.font.strong },
   rescueTitle: { color: theme.color.ink, fontSize: 22, lineHeight: 32, fontFamily: theme.font.display },
+  nudgeRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingVertical: theme.space.xs, borderBottomWidth: 1, borderStyle: 'dashed', borderBottomColor: theme.color.rule },
+  stopRecord: { gap: 4, padding: theme.space.md, borderRadius: theme.radius.field, backgroundColor: theme.color.paperAlt },
+  stopRecordTitle: { color: theme.color.ink, fontSize: 19, lineHeight: 28, fontFamily: theme.font.display },
   rescueLink: { alignItems: 'center', marginTop: 4 },
   rescueBody: { color: theme.color.inkSoft, fontSize: 14, lineHeight: 21, fontFamily: theme.font.body, marginBottom: theme.space.sm },
   ledger: { ...sand, paddingHorizontal: theme.space.md, paddingVertical: theme.space.sm, gap: 4 },

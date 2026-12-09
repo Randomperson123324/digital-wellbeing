@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { theme } from '../theme';
 import * as usageStats from '../modules/usage-stats';
+import { askNotificationPermission } from '../lib/alerts';
 
 type Day = { label: string; usage: usageStats.Usage };
 
@@ -20,6 +21,16 @@ export function UsageTestScreen({ onBack }: { onBack: () => void }) {
   const [days, setDays] = useState<Day[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [recentFeeds, setRecentFeeds] = useState<usageStats.AppUsage[]>([]);
+  const [counts, setCounts] = useState(usageStats.getNudgeCounts());
+  const [simNote, setSimNote] = useState('');
+
+  // Demo (PLAN-scroll-nudge.md step 8): a nudge in 10 seconds, so nobody scrolls for 20 minutes in front of the judges.
+  const simulate = async () => {
+    if (!(await askNotificationPermission())) { setSimNote('ต้องอนุญาตการแจ้งเตือนก่อน'); return; }
+    usageStats.simulateNudge(10);
+    setSimNote('อีก 10 วินาทีจะสะกิด ออกไปเปิด TikTok รอได้เลย');
+  };
 
   const load = useCallback(async () => {
     const on = usageStats.hasAccess();
@@ -35,6 +46,10 @@ export function UsageTestScreen({ onBack }: { onBack: () => void }) {
         usageStats.getUsage(yesterday, today),
       ]);
       setDays([{ label: 'วันนี้', usage: now }, { label: 'เมื่อวาน (ทั้งวัน)', usage: before }]);
+      // Step 3 check: scroll a feed for a few minutes, come back, and it shows here.
+      const recent = await usageStats.getUsage(Date.now() - 30 * 60000, Date.now());
+      setRecentFeeds(recent.apps.filter((app) => usageStats.DEFAULT_FEEDS.includes(app.packageName)));
+      setCounts(usageStats.getNudgeCounts());
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -79,6 +94,22 @@ export function UsageTestScreen({ onBack }: { onBack: () => void }) {
 
       {error && <Text accessibilityLiveRegion="polite" style={styles.error}>ผิดพลาด: {error}</Text>}
 
+      {usageStats.isSupported && (
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>ตัวช่วยหยุดไถ</Text>
+          <Row label="ตัวคอยดูเปิดอยู่" value={usageStats.isWatching() ? 'เปิด' : 'ปิด'} />
+          <Row label="การแจ้งเตือนของแอป" value={usageStats.notificationsEnabled() ? 'อนุญาต' : 'ไม่อนุญาต'} />
+          <Row label="สะกิดวันนี้ / ทั้งหมด" value={`${counts.today} / ${counts.total}`} />
+          <Text style={styles.cardTitle}>แอปฟีด 30 นาทีล่าสุด</Text>
+          {recentFeeds.length ? recentFeeds.map((app) => <Row key={app.packageName} label={app.label} value={`${minutes(app.ms)} นาที`} />) : <Text style={styles.note}>ยังไม่ได้เปิดแอปฟีดในช่วงนี้</Text>}
+          <Pressable accessibilityRole="button" onPress={simulate} style={styles.button}>
+            <Text style={styles.buttonText}>จำลองการสะกิด (10 วินาที)</Text>
+            <Feather name="bell" size={18} color={theme.color.white} />
+          </Pressable>
+          {simNote !== '' && <Text accessibilityLiveRegion="polite" style={styles.note}>{simNote}</Text>}
+        </View>
+      )}
+
       {access && days.map(({ label, usage }) => (
         <View key={label} style={styles.card}>
           <Text style={styles.cardTitle}>{label}: {minutes(usage.totalMs)} นาที</Text>
@@ -115,7 +146,7 @@ const styles = StyleSheet.create({
   rowValue: { color: theme.color.ink, fontSize: 15, lineHeight: 22, fontFamily: theme.font.strong, fontVariant: ['tabular-nums'] },
   button: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, borderRadius: theme.radius.control, marginRight: 4, marginBottom: 5, backgroundColor: theme.color.accent, boxShadow: theme.shadow.button },
   buttonText: { color: theme.color.white, fontSize: 16, lineHeight: 24, fontFamily: theme.font.strong },
-  secondary: { backgroundColor: 'transparent' },
+  secondary: { backgroundColor: 'transparent', boxShadow: 'none', borderWidth: 1.5, borderColor: theme.color.ink, marginRight: 0, marginBottom: 0 },
   secondaryText: { color: theme.color.ink },
   disabled: { opacity: 0.55 },
   note: { color: theme.color.muted, fontSize: 13, lineHeight: 19, fontFamily: theme.font.body },
