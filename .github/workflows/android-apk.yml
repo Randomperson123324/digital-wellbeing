@@ -10,7 +10,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-apk
+  # One queue per branch, so a test build never cancels a main build.
+  group: android-apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -56,9 +57,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk aether-link.apk
+          # Only main replaces the releases/latest download. Other branches become pre-releases.
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            kind=(--latest)
+          else
+            kind=(--prerelease --latest=false)
+          fi
           gh release create "apk-$GITHUB_RUN_NUMBER" aether-link.apk \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "AETHER LINK APK #$GITHUB_RUN_NUMBER" \
-            --notes "Android test build from commit ${GITHUB_SHA::7}." \
-            --latest
+            --title "AETHER LINK APK #$GITHUB_RUN_NUMBER ($GITHUB_REF_NAME)" \
+            --notes "Android test build from $GITHUB_REF_NAME, commit ${GITHUB_SHA::7}." \
+            "${kind[@]}"
