@@ -25,6 +25,10 @@ private class NoUsageAccessException :
 private class OpenSettingsException(cause: Throwable?) :
   CodedException("ERR_OPEN_SETTINGS", "Could not open the Usage access settings", cause)
 
+// How far before the window to read events, so an app already open at the start is seen.
+private const val USAGE_LOOKBACK_MS = 12L * 60 * 60 * 1000
+private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
+
 /** Usage access, shared by the module and the watcher service. */
 internal object UsageAccess {
   fun has(context: Context): Boolean {
@@ -179,65 +183,43 @@ class UsageStatsModule : Module() {
   }
 
   // Time each app was in front between startMs and endMs, counted from the event list.
-  // An app counts from its first activity coming to the front until its last one leaves,
-  // or until the screen turns off. An app already open at startMs counts from startMs.
+  // The reader starts a few hours before startMs so an app already open is seen; only the part
+  // inside the window counts. An app counts from its first activity coming to the front until its
+  // last one leaves, or until the screen turns off.
   private fun getUsage(startMs: Long, endMs: Long): Map<String, Any> {
     if (!hasAccess()) throw NoUsageAccessException()
     val end = minOf(endMs, System.currentTimeMillis())
     val manager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
 
-    val totals = HashMap<String, Long>()
-    val openActivities = HashMap<String, MutableSet<String>>()
-    val frontSince = HashMap<String, Long>()
-    val seen = HashSet<String>()
-
-    fun add(pkg: String, from: Long, to: Long) {
-      if (to > from) totals[pkg] = (totals[pkg] ?: 0L) + (to - from)
-    }
-
-    fun closeAll(at: Long) {
-      for ((pkg, since) in frontSince) add(pkg, since, at)
-      frontSince.clear()
-      openActivities.clear()
-    }
-
+    val tracker = ForegroundTracker(startMs, end)
     if (end > startMs) {
-      val events = manager.queryEvents(startMs, end)
+      val events = manager.queryEvents(maxOf(0L, startMs - USAGE_LOOKBACK_MS), end)
       val event = UsageEvents.Event()
       while (events.hasNextEvent()) {
         events.getNextEvent(event)
         val at = event.timeStamp
         when (event.eventType) {
-          SCREEN_NON_INTERACTIVE, DEVICE_SHUTDOWN -> closeAll(at)
+          SCREEN_NON_INTERACTIVE, DEVICE_SHUTDOWN -> tracker.onScreenOff(at)
           ACTIVITY_RESUMED -> {
             val pkg = event.packageName ?: continue
-            val activity = event.className ?: pkg
-            val open = openActivities.getOrPut(pkg) { HashSet() }
-            if (open.isEmpty()) frontSince[pkg] = at
-            open.add(activity)
-            seen.add(pkg)
+            tracker.onResumed(pkg, event.className ?: pkg, at)
           }
           ACTIVITY_PAUSED, ACTIVITY_STOPPED -> {
             val pkg = event.packageName ?: continue
-            val activity = event.className ?: pkg
-            val open = openActivities[pkg]
-            if (open != null && open.remove(activity)) {
-              if (open.isEmpty()) {
-                frontSince.remove(pkg)?.let { add(pkg, it, at) }
-                openActivities.remove(pkg)
-              }
-            } else if (seen.add(pkg)) {
-              add(pkg, startMs, at)
-            }
+            tracker.onLeft(pkg, event.className ?: pkg, at)
           }
         }
       }
-      closeAll(end)
     }
+    val totals = tracker.finish()
 
     val pm = context.packageManager
     val homeApps = homePackages(pm)
-    val apps = totals.entries
+    // This app and the system bars are not "using the phone".
+    val appOwned = setOf(context.packageName, SYSTEM_UI_PACKAGE)
+    val apps = totals
+      .filterKeys { it !in appOwned }
+      .entries
       .sortedByDescending { it.value }
       .map { (pkg, ms) ->
         mapOf(
@@ -247,7 +229,7 @@ class UsageStatsModule : Module() {
           "isHome" to homeApps.contains(pkg)
         )
       }
-    val totalMs = totals.filterKeys { !homeApps.contains(it) }.values.sum()
+    val totalMs = totals.filterKeys { !homeApps.contains(it) && it !in appOwned }.values.sum()
 
     return mapOf(
       "startMs" to startMs.toDouble(),

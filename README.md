@@ -15,6 +15,10 @@ A quest is timed for real: **ทำเสร็จแล้ว** unlocks only wh
 
 Online, the server checks the timer and the unlocks. The database part is [`supabase/rewards-and-timer.sql`](supabase/rewards-and-timer.sql): run it once, after `plan-and-friends.sql`. Deploy this version of the app first: it also works with the old database, while older builds cannot record a finished quest once the SQL has run.
 
+## Android screen time
+
+On Android 7 and newer, the built APK reads today's phone use by itself through the local Expo module in [`modules/usage-stats`](modules/usage-stats). On the usage page, tap **เปิดหน้าตั้งค่า** and turn on AETHER LINK under Settings > Usage access (สิทธิ์การเข้าถึงการใช้งาน). The app then shows today's total and the top apps, fills in the form, and in online mode keeps today's minutes up to date (uploaded at most once every 5 minutes; demo mode never changes or uploads anything). Typing the number yourself still works. The reader looks back before midnight, so an app left open across the day boundary counts only the minutes inside today; Android 10 and newer gives the most accurate per-app numbers. This module needs the built APK. iOS, web and Expo Go have no such module, so they keep typing the minutes by hand.
+
 **พักจอ** (screen break) on Today is a plain timer of 15, 30 or 60 minutes. It does **not** lock the phone, gives no XP, and can be ended early with **ออกก่อน** at no cost. A break and a quest cannot run at the same time, and an ended break no longer blocks a quest. The break is kept on the phone (per mode, in its own `zen` field), so it survives a lock or a reload. In a real online team, teammates see your name and the time your break ends in the Team tab (refreshed every 30 seconds while it is open); demo mode shows a sample teammate. The database part is [`supabase/zen-mode.sql`](supabase/zen-mode.sql): run it once, after `rewards-and-timer.sql`. The app works without it: the break still runs on the phone, teammates just do not see it.
 
 ## Run on Windows

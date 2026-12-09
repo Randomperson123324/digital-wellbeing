@@ -54,6 +54,8 @@ type StoredState = {
   appName: string;
   dateKey: string;
   usageIsSample: boolean;
+  /** Android only: the minutes were read from the phone, not typed. Old saves do not have it. */
+  usageAuto?: boolean;
   goal: number;
   usage: number;
   xp: number;
@@ -89,6 +91,10 @@ const getDateKey = () => {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 };
+/** Whole minutes from a millisecond reading. */
+const minutesFromMs = (ms: number) => Math.max(0, Math.round(ms / 60000));
+/** Whole minutes from a native usage reading. */
+const usageMinutes = (usage: usageStats.Usage) => minutesFromMs(usage.totalMs);
 const DEFAULTS: StoredState = {
   mode: 'demo',
   tutorialSeen: false,
@@ -174,6 +180,8 @@ const squadFields = (squad: sync.RemoteSquad | null) => ({
   squadXp: squad?.todayXp ?? 0,
 });
 const SAVE_FAILED = 'บันทึกออนไลน์ไม่สำเร็จ';
+// Phone minutes go online at most this often.
+const PHONE_UPLOAD_MS = 5 * 60 * 1000;
 
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({
@@ -211,6 +219,11 @@ export default function App() {
   const zenQueue = useRef<Promise<unknown>>(Promise.resolve());
   const [dismissedFriends, setDismissedFriends] = useState<string[]>([]);
   const [minutesInput, setMinutesInput] = useState(String(DEFAULTS.usage));
+  // Android screen time, read through the usage-stats module. Off where the module is missing.
+  const [phoneAllowed, setPhoneAllowed] = useState(false);
+  const [phoneUsage, setPhoneUsage] = useState<usageStats.Usage | null>(null);
+  const [phoneNote, setPhoneNote] = useState('');
+  const [settingsFailed, setSettingsFailed] = useState(false);
   const [goalInput, setGoalInput] = useState(String(DEFAULTS.goal));
   const [appInput, setAppInput] = useState('โซเชียล');
   const [focusedField, setFocusedField] = useState<string | null>(null);
@@ -230,6 +243,10 @@ export default function App() {
   const currentPage = useRef('tutorial');
   const session = useRef<Promise<string> | null>(null);
   const connectAttempt = useRef(0);
+  const phoneRead = useRef(0);
+  const phoneUpload = useRef({ dateKey: '', minutes: -1, at: 0 });
+  const lastPhoneTotal = useRef<number | null>(null);
+  const usageEdited = useRef(false);
   // Quest session calls run one after another, so a stop never overtakes its start.
   const sessionQueue = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -242,7 +259,7 @@ export default function App() {
         const mode: Mode = saved.mode === 'online' ? 'online' : 'demo';
         const trigger = isTrigger(saved.trigger) ? saved.trigger : '';
         const planQuestId = findQuest(saved.planQuestId)?.id ?? '';
-        setData({ ...DEFAULTS, ...saved, mode, trigger, planQuestId, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0, running: runningFrom(saved.running), zen: zenFrom(saved.zen), stopsToday: currentDay ? countFrom(saved.stopsToday) : 0, stopsTotal: countFrom(saved.stopsTotal), pauseSound: saved.pauseSound === true, nudge: nudgeFrom(saved.nudge), nudgeStopsToday: currentDay ? countFrom(saved.nudgeStopsToday) : 0, stopTimesToday: currentDay && Array.isArray(saved.stopTimesToday) ? saved.stopTimesToday.filter((at) => typeof at === 'number' && Number.isFinite(at)) : [], stats: statsFrom(saved.stats), card: cardFrom(saved.card) });
+        setData({ ...DEFAULTS, ...saved, mode, trigger, planQuestId, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, usageAuto: currentDay && saved.usageAuto === true, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0, running: runningFrom(saved.running), zen: zenFrom(saved.zen), stopsToday: currentDay ? countFrom(saved.stopsToday) : 0, stopsTotal: countFrom(saved.stopsTotal), pauseSound: saved.pauseSound === true, nudge: nudgeFrom(saved.nudge), nudgeStopsToday: currentDay ? countFrom(saved.nudgeStopsToday) : 0, stopTimesToday: currentDay && Array.isArray(saved.stopTimesToday) ? saved.stopTimesToday.filter((at) => typeof at === 'number' && Number.isFinite(at)) : [], stats: statsFrom(saved.stats), card: cardFrom(saved.card) });
         setSelectedInterests(saved.interests?.length ? saved.interests : ['Art', 'Walking']);
         setSelectedTrigger(trigger);
         setGoalInput(String(saved.goal ?? DEFAULTS.goal));
@@ -639,13 +656,108 @@ export default function App() {
     }
     Keyboard.dismiss();
     const appName = appInput.trim() || 'โซเชียล';
-    setData((current) => ({ ...current, dateKey: getDateKey(), usageIsSample: false, usage: minutes, goal, appName }));
+    // Counts as "from the phone" only while the number is still the one the phone gave.
+    const fromPhone = phoneAllowed && phoneUsage !== null && usageMinutes(phoneUsage) === minutes;
+    setData((current) => ({ ...current, dateKey: getDateKey(), usageIsSample: false, usageAuto: fromPhone, usage: minutes, goal, appName }));
     setScreen('tabs');
     setTab('today');
     if (online) {
       const profile = { interests: data.interests, goal, appName };
       const dateKey = getDateKey();
       pushOnline(() => Promise.all([sync.saveProfile(profile), sync.saveUsage(dateKey, appName, minutes)]));
+      phoneUpload.current = { dateKey, minutes, at: Date.now() };
+    }
+  };
+
+  // Android screen time. Online only: today's minutes follow the phone; demo keeps its sample numbers.
+  const applyPhoneUsage = (usage: usageStats.Usage) => {
+    const current = dataRef.current;
+    if (current.mode !== 'online' || !current.interests.length || currentPage.current === 'connect') return;
+    const minutes = Math.min(usageMinutes(usage), 1440);
+    const dateKey = getDateKey();
+    // The phone's number replaces today's when the day is still a sample, when the value already came
+    // from the phone, or when the phone moved after this session's first read. A number the player
+    // typed earlier today is left alone until the phone changes.
+    const previous = lastPhoneTotal.current;
+    const phoneMoved = previous !== null && previous !== minutes;
+    lastPhoneTotal.current = minutes;
+    const typedToday = !current.usageIsSample && current.usageAuto !== true;
+    const shouldApply = current.usageIsSample || (current.usageAuto === true && current.usage !== minutes) || (phoneMoved && !typedToday);
+    if (shouldApply) {
+      setData((latest) => ({ ...latest, dateKey, usageIsSample: false, usageAuto: true, usage: minutes }));
+    }
+    const showingPhone = shouldApply || (current.usageAuto === true && current.usage === minutes);
+    // At most one upload every 5 minutes. A change that has to wait goes up on a later check.
+    const last = phoneUpload.current;
+    if (showingPhone && (last.dateKey !== dateKey || last.minutes !== minutes) && Date.now() - last.at >= PHONE_UPLOAD_MS) {
+      phoneUpload.current = { ...last, at: Date.now() };
+      const appName = current.appName;
+      runOnline(() => sync.saveUsage(dateKey, appName, minutes))
+        .then(() => { phoneUpload.current = { dateKey, minutes, at: Date.now() }; })
+        .catch(() => showNotice(SAVE_FAILED));
+    }
+  };
+
+  const syncPhoneUsage = () => {
+    if (!usageStats.isSupported) return;
+    const allowed = usageStats.hasAccess();
+    setPhoneAllowed(allowed);
+    const read = ++phoneRead.current;
+    if (!allowed) {
+      setPhoneUsage(null);
+      setPhoneNote('');
+      return;
+    }
+    usageStats.getTodayUsage()
+      .then((usage) => {
+        if (read !== phoneRead.current) return;
+        setPhoneUsage(usage);
+        setPhoneNote('');
+        applyPhoneUsage(usage);
+      })
+      .catch(() => {
+        if (read !== phoneRead.current) return;
+        setPhoneUsage(null);
+        setPhoneNote('อ่านเวลาเล่นจากมือถือไม่ได้ ลองอ่านใหม่ หรือกรอกเอง');
+      });
+  };
+  const syncPhoneUsageRef = useRef(syncPhoneUsage);
+  syncPhoneUsageRef.current = syncPhoneUsage;
+
+  // Coming back from Settings (or from another app) checks the permission and reads again.
+  useEffect(() => {
+    if (!usageStats.isSupported) return;
+    const watcher = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && ready) syncPhoneUsageRef.current();
+    });
+    return () => watcher.remove();
+  }, [ready]);
+
+  // Read when Today or the usage page opens.
+  useEffect(() => {
+    if (ready && (pageKey === 'tabs-today' || pageKey === 'usage')) syncPhoneUsageRef.current();
+  }, [ready, pageKey, data.mode]);
+
+  // Opening the usage page starts with the phone's numbers unless the player has typed something.
+  useEffect(() => {
+    if (screen === 'usage') {
+      usageEdited.current = false;
+      setSettingsFailed(false);
+    }
+  }, [screen]);
+  useEffect(() => {
+    if (screen !== 'usage' || !phoneUsage || usageEdited.current) return;
+    setMinutesInput(String(usageMinutes(phoneUsage)));
+    const top = phoneUsage.apps[0];
+    if (top) setAppInput(top.label.slice(0, 32));
+  }, [screen, phoneUsage]);
+
+  const openPhoneSettings = () => {
+    setSettingsFailed(false);
+    try {
+      usageStats.openAccessSettings();
+    } catch {
+      setSettingsFailed(true);
     }
   };
 
@@ -917,12 +1029,12 @@ export default function App() {
           </View>
           <View style={styles.stepList}>
             <Step n={1} title="เลือกสิ่งที่ชอบ" body="เราจะหาภารกิจที่เข้ากับคุณ" />
-            <Step n={2} title="กรอกเวลาเล่นมือถือ" body="ดูในมือถือว่าวันนี้เล่นไปกี่นาที แล้วมากรอกทุกวัน" />
+            <Step n={2} title="กรอกเวลาเล่นมือถือ" body={usageStats.isSupported ? 'ให้สิทธิ์ครั้งเดียว แอปจะอ่านเวลาเล่นมือถือให้เอง หรือจะกรอกเองก็ได้' : 'ดูในมือถือว่าวันนี้เล่นไปกี่นาที แล้วมากรอกทุกวัน'} />
             <Step n={3} title="ทำภารกิจ รับ XP" body="ภารกิจคือเรื่องสั้น ๆ ที่ทำนอกจอ ครบเวลาแล้วได้ XP เอาไปปลดล็อกของแต่งโปรไฟล์" />
           </View>
           <Button label={data.interests.length ? 'กลับไปใช้แอป' : 'เริ่มเลย'} icon="arrow-right" onPress={data.interests.length ? skipTutorial : startOnline} />
           {!data.interests.length && <Button label="ลองโหมดตัวอย่าง" icon="smartphone" variant="secondary" onPress={() => chooseDemoMode()} />}
-          <Text style={styles.demoNote}>แอปนี้ยังดูเวลาเล่นมือถือให้เองไม่ได้ ต้องกรอกเอง</Text>
+          <Text style={styles.demoNote}>{usageStats.isSupported ? 'ให้สิทธิ์อ่านเวลาเล่นได้ที่หน้ากรอกเวลา' : 'แอปนี้ยังดูเวลาเล่นมือถือให้เองไม่ได้ ต้องกรอกเอง'}</Text>
         </ScrollView>
       ) : screen === 'connect' ? (
         <ScrollView contentContainerStyle={styles.onboardingWrap}>
@@ -962,7 +1074,7 @@ export default function App() {
           <TriggerPicker value={selectedTrigger} onChange={(value) => { setErrors({}); setSelectedTrigger(value); }} />
           <FieldError message={errors.trigger} />
           <Button label="ดูภารกิจของฉัน" icon="arrow-right" onPress={saveInterests} />
-          <Text style={styles.demoNote}>{online ? 'กรอกเวลาเล่นเองได้ที่หน้าวันนี้' : 'ตอนเริ่ม เวลาเล่นจะเป็นตัวเลขสมมติ แอปยังไม่ได้ต่อกับข้อมูลในมือถือคุณ'}</Text>
+          <Text style={styles.demoNote}>{online ? 'กรอกเวลาเล่นเองได้ที่หน้าวันนี้' : usageStats.isSupported ? 'ตอนเริ่ม เวลาเล่นจะเป็นตัวเลขสมมติ อ่านจากมือถือได้ที่หน้ากรอกเวลา' : 'ตอนเริ่ม เวลาเล่นจะเป็นตัวเลขสมมติ แอปยังไม่ได้ต่อกับข้อมูลในมือถือคุณ'}</Text>
         </ScrollView>
       ) : screen === 'plan' ? (
         <ScrollView contentContainerStyle={styles.screenContent}>
@@ -978,10 +1090,42 @@ export default function App() {
         <ScrollView contentContainerStyle={styles.screenContent} keyboardShouldPersistTaps="handled">
           <BackButton label="กลับหน้าเดิม" onPress={() => setScreen('tabs')} />
           <Text style={styles.screenTitle}>กรอกเวลาเล่นวันนี้</Text>
-          <Text style={styles.body}>ดูเวลาในมือถือแล้วมากรอกเอง แอปยังดูเวลาเล่นโซเชียลให้เองไม่ได้</Text>
+          <Text style={styles.body}>{!usageStats.isSupported ? 'ดูเวลาในมือถือแล้วมากรอกเอง แอปยังดูเวลาเล่นโซเชียลให้เองไม่ได้' : phoneAllowed ? 'แอปอ่านเวลาจากมือถือให้แล้ว กดบันทึกได้เลย หรือแก้เลขเองก็ได้' : 'ให้สิทธิ์ข้างล่างเพื่อให้แอปอ่านให้เอง หรือดูในมือถือแล้วมากรอกเอง'}</Text>
+          {usageStats.isSupported && !phoneAllowed && (
+            <>
+              <View style={styles.noteBand}>
+                <Feather name="smartphone" size={19} color={theme.color.ink} />
+                <View style={styles.flexOne}>
+                  <Text style={styles.fieldLabel}>ให้แอปอ่านเวลาเล่นมือถือให้อัตโนมัติ</Text>
+                  <Text style={styles.noteBandText}>กดปุ่มข้างล่างเพื่อเปิดตั้งค่า ไปที่ สิทธิ์การเข้าถึงการใช้งาน หา AETHER LINK แล้วเปิดไว้ ครั้งเดียวก็พอ</Text>
+                </View>
+              </View>
+              <Button label="เปิดหน้าตั้งค่า" icon="smartphone" variant="secondary" onPress={openPhoneSettings} />
+              {settingsFailed && <Text style={styles.demoNote}>เปิดหน้าตั้งค่าให้ไม่ได้ ลองไปที่ ตั้งค่า แล้วค้นหา สิทธิ์การเข้าถึงการใช้งาน เอง หรือกรอกเวลาข้างล่างแทน</Text>}
+            </>
+          )}
+          {usageStats.isSupported && phoneAllowed && phoneUsage && (
+            <View style={styles.noteBand}>
+              <Feather name="smartphone" size={19} color={theme.color.ink} />
+              <View style={styles.flexOne}>
+                <Text style={styles.fieldLabel}>จากมือถือ วันนี้เล่นไป {usageMinutes(phoneUsage)} นาที</Text>
+                {phoneUsage.apps.slice(0, 3).map((app) => <Text key={app.packageName} style={styles.noteBandText}>{app.label} {minutesFromMs(app.ms)} นาที</Text>)}
+                {phoneUsage.apps.length === 0 && <Text style={styles.noteBandText}>ยังไม่มีข้อมูลวันนี้</Text>}
+              </View>
+            </View>
+          )}
+          {phoneNote !== '' && (
+            <>
+              <View style={styles.noteBand}>
+                <Feather name="alert-circle" size={19} color={theme.color.ink} />
+                <Text accessibilityLiveRegion="polite" style={styles.noteBandText}>{phoneNote}</Text>
+              </View>
+              <TextButton label="ลองอ่านใหม่" icon="refresh-cw" onPress={syncPhoneUsage} />
+            </>
+          )}
           <View style={styles.fieldGroup}>
             <Text style={styles.fieldLabel}>วันนี้เล่นไปกี่นาที</Text>
-            <TextInput accessibilityLabel="วันนี้เล่นไปกี่นาที" value={minutesInput} onChangeText={(value) => { setErrors({}); setMinutesInput(value); }} style={[styles.input, focusedField === 'minutes' && styles.inputFocused]} onFocus={() => setFocusedField('minutes')} onBlur={() => setFocusedField(null)} keyboardType="number-pad" maxLength={4} selectTextOnFocus returnKeyType="done" />
+            <TextInput accessibilityLabel="วันนี้เล่นไปกี่นาที" value={minutesInput} onChangeText={(value) => { usageEdited.current = true; setErrors({}); setMinutesInput(value); }} style={[styles.input, focusedField === 'minutes' && styles.inputFocused]} onFocus={() => setFocusedField('minutes')} onBlur={() => setFocusedField(null)} keyboardType="number-pad" maxLength={4} selectTextOnFocus returnKeyType="done" />
             <FieldError message={errors.minutes} />
           </View>
           <View style={styles.fieldGroup}>
@@ -991,7 +1135,7 @@ export default function App() {
           </View>
           <View style={styles.fieldGroup}>
             <Text style={styles.fieldLabel}>เล่นแอปอะไร</Text>
-            <TextInput accessibilityLabel="เล่นแอปอะไร" value={appInput} onChangeText={setAppInput} style={[styles.input, focusedField === 'app' && styles.inputFocused]} onFocus={() => setFocusedField('app')} onBlur={() => setFocusedField(null)} placeholder="โซเชียล" placeholderTextColor={theme.color.muted} maxLength={32} returnKeyType="done" />
+            <TextInput accessibilityLabel="เล่นแอปอะไร" value={appInput} onChangeText={(value) => { usageEdited.current = true; setAppInput(value); }} style={[styles.input, focusedField === 'app' && styles.inputFocused]} onFocus={() => setFocusedField('app')} onBlur={() => setFocusedField(null)} placeholder="โซเชียล" placeholderTextColor={theme.color.muted} maxLength={32} returnKeyType="done" />
           </View>
           <View style={styles.noteBand}>
             <Feather name="info" size={17} color={theme.color.ink} />
@@ -1122,8 +1266,8 @@ export default function App() {
 
                 <View style={styles.ledger}>
                   <View style={styles.ledgerTop}>
-                    <Text style={[styles.cardLabel, styles.flexShrink]}>วันนี้เล่น{data.appName}ไป</Text>
-                    <Text style={styles.cardLabel}>{data.usageIsSample ? (online ? 'ยังไม่ได้กรอก' : 'ตัวเลขสมมติ') : 'คุณกรอกเอง'}</Text>
+                    <Text style={[styles.cardLabel, styles.flexShrink]}>วันนี้เล่น{data.usageAuto && !data.usageIsSample ? 'มือถือ' : data.appName}ไป</Text>
+                    <Text style={styles.cardLabel}>{data.usageIsSample ? (online ? 'ยังไม่ได้กรอก' : 'ตัวเลขสมมติ') : data.usageAuto ? 'อ่านจากมือถือ' : 'คุณกรอกเอง'}</Text>
                   </View>
                   <View style={styles.usageTop}>
                     <Text style={styles.usageFigure}>{usageNow}<Text style={styles.usageUnit}> นาที</Text></Text>

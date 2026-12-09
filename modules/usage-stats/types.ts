@@ -10,7 +10,7 @@ export type AppUsage = {
 export type Usage = {
   startMs: number;
   endMs: number;
-  /** All apps except the home screen. */
+  /** All apps except the home screen, this app and the system bars. */
   totalMs: number;
   /** Longest first. Stays on the phone: never upload this list. */
   apps: AppUsage[];
