@@ -113,7 +113,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: theme.space.sm },
   rowLabel: { flex: 1, color: theme.color.ink, fontSize: 15, lineHeight: 22, fontFamily: theme.font.body },
   rowValue: { color: theme.color.ink, fontSize: 15, lineHeight: 22, fontFamily: theme.font.strong, fontVariant: ['tabular-nums'] },
-  button: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, borderRadius: theme.radius.control, borderWidth: 2, borderColor: theme.color.accent, backgroundColor: theme.color.accent },
+  button: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, borderRadius: theme.radius.control, marginRight: 4, marginBottom: 5, backgroundColor: theme.color.accent, boxShadow: theme.shadow.button },
   buttonText: { color: theme.color.white, fontSize: 16, lineHeight: 24, fontFamily: theme.font.strong },
   secondary: { backgroundColor: 'transparent' },
   secondaryText: { color: theme.color.ink },

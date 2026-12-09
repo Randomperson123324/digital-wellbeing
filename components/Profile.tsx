@@ -92,24 +92,24 @@ export function ProfileSection({ xp, card, earned, online, saving = false, error
       {online ? <Text style={styles.onlineNote}>เพื่อนในทีมเห็นชื่อและการ์ดนี้</Text> : null}
 
       {!editing ? (
-        <View style={styles.panel}>
+        <View style={[styles.panel, styles.xpPanel]}>
           <View style={styles.levelTop}>
-            <Text style={styles.label}>XP ของคุณ</Text>
-            <Text style={styles.xpTotal}>{xp} XP</Text>
+            <Text style={[styles.label, styles.onInk]}>XP ของคุณ</Text>
+            <Text style={[styles.xpTotal, styles.onInk]}>{xp} XP</Text>
           </View>
           <View
             accessibilityRole="progressbar"
             accessibilityLabel={unlockLine}
             accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }}
-            style={styles.track}
+            style={[styles.track, styles.trackOnInk]}
           >
-            <View style={[styles.fill, { width: `${progress * 100}%` }]} />
+            <View style={[styles.fill, styles.fillOnInk, { width: `${progress * 100}%` }]} />
           </View>
-          <Text style={styles.helper}>{unlockLine}</Text>
+          <Text style={[styles.helper, styles.onInkSoft]}>{unlockLine}</Text>
           <ErrorText message={error} />
-          <Tap onPress={toggleEditor} expanded={false} style={styles.secondaryButton}>
-            <Text style={styles.secondaryText}>แต่งโปรไฟล์</Text>
-            <Feather name="edit-2" size={18} color={theme.color.ink} />
+          <Tap onPress={toggleEditor} expanded={false} style={[styles.secondaryButton, styles.secondaryOnInk]}>
+            <Text style={[styles.secondaryText, styles.onInk]}>แต่งโปรไฟล์</Text>
+            <Feather name="edit-2" size={18} color={theme.color.white} />
           </Tap>
         </View>
       ) : (
@@ -338,21 +338,32 @@ function ErrorText({ message }: { message?: string }) {
   return message ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{message}</Text> : null;
 }
 
-// Rounded cards with a soft lift. The player's card colour sits on it.
+// Stickers: a white edge and a hard ink shadow. The player's card colour sits on it.
 const sticker = {
   borderRadius: theme.radius.card,
+  borderWidth: 5,
+  borderColor: theme.color.paperLift,
   boxShadow: theme.shadow.card,
+  marginRight: 4,
+  marginBottom: 5,
 } as const;
 
 const styles = StyleSheet.create({
   section: { gap: theme.space.md },
   sticker,
-  panel: { ...sticker, padding: theme.space.lg, backgroundColor: theme.tint.sky, boxShadow: 'none', gap: theme.space.sm },
+  // The XP card is ink, like a scoreboard; the text on it is paper-coloured (14:1 or more).
+  xpPanel: { backgroundColor: theme.color.ink },
+  onInk: { color: theme.color.white },
+  onInkSoft: { color: theme.color.paperAlt },
+  trackOnInk: { backgroundColor: theme.color.inkSoft },
+  fillOnInk: { backgroundColor: theme.sticker.lime },
+  secondaryOnInk: { borderColor: theme.color.white },
+  panel: { ...sticker, padding: theme.space.lg, backgroundColor: theme.sticker.lime, gap: theme.space.sm },
   levelTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.sm },
   levelTitle: { color: theme.color.ink, fontSize: 22, lineHeight: 32, fontFamily: theme.font.display },
-  xpTotal: { color: theme.tint.skyDeep, fontSize: 34, lineHeight: 46, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
+  xpTotal: { color: theme.color.ink, fontSize: 34, lineHeight: 46, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
   track: { height: 12, borderRadius: theme.radius.round, backgroundColor: theme.color.paperLift, overflow: 'hidden' },
-  fill: { height: '100%', borderRadius: theme.radius.round, backgroundColor: theme.tint.skyDeep },
+  fill: { height: '100%', borderRadius: theme.radius.round, backgroundColor: theme.color.accent },
   helper: { color: theme.color.muted, fontSize: 14, lineHeight: 21, fontFamily: theme.font.body },
   profileCard: { alignItems: 'center', padding: theme.space.md, gap: 4 },
   profileName: { maxWidth: '100%', textAlign: 'center', fontSize: 26, lineHeight: 38, fontFamily: theme.font.display },
@@ -366,12 +377,12 @@ const styles = StyleSheet.create({
   avatarRing: { flex: 1, borderWidth: 4, overflow: 'hidden' },
   avatarFace: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.round, borderWidth: 1, borderColor: theme.color.ink, backgroundColor: theme.color.paperAlt },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.xs },
-  pill: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 3, borderRadius: theme.radius.round, backgroundColor: theme.tint.lemon },
+  pill: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 3, borderRadius: theme.radius.round, backgroundColor: theme.color.paperAlt },
   pillText: { flexShrink: 1, color: theme.color.ink, fontSize: 13, lineHeight: 19, fontFamily: theme.font.body },
   picker: { gap: theme.space.xs },
   label: { color: theme.color.ink, fontSize: 14, lineHeight: 21, fontFamily: theme.font.strong },
   input: { minHeight: 50, width: '100%', paddingHorizontal: theme.space.md, borderWidth: 2, borderColor: theme.color.rule, borderRadius: theme.radius.field, backgroundColor: theme.color.paperLift, color: theme.color.ink, fontSize: 17, fontFamily: theme.font.body },
-  chosen: { borderColor: theme.tint.mintDeep, borderWidth: 2, backgroundColor: theme.tint.mint },
+  chosen: { borderColor: theme.color.ink, borderWidth: 2, backgroundColor: theme.color.paperAlt },
   onlineNote: { color: theme.color.muted, fontSize: 14, lineHeight: 21, textAlign: 'center', fontFamily: theme.font.body },
   segments: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: theme.radius.round, backgroundColor: theme.color.paperLift },
   segment: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.control },
@@ -381,7 +392,7 @@ const styles = StyleSheet.create({
   tile: { width: '31%', flexGrow: 1, maxWidth: '33%', minHeight: 76, alignItems: 'center', justifyContent: 'center', gap: 4, padding: 6, borderRadius: theme.radius.field, borderWidth: 2, borderColor: 'transparent', backgroundColor: theme.color.paperLift },
   tileLocked: { backgroundColor: theme.color.paperAlt },
   tileText: { color: theme.color.ink, fontSize: 14, lineHeight: 20, textAlign: 'center', fontFamily: theme.font.body },
-  badgeTile: { width: '47%', flexGrow: 1, minHeight: 92, gap: 2, padding: theme.space.sm, borderRadius: theme.radius.field, backgroundColor: theme.tint.sky },
+  badgeTile: { width: '47%', flexGrow: 1, minHeight: 92, gap: 2, padding: theme.space.sm, borderRadius: theme.radius.field, backgroundColor: theme.color.paperAlt },
   lockLine: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   badgeTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   swatch: { width: 18, height: 18, borderRadius: theme.radius.round, borderWidth: 1, borderColor: theme.color.ink },
@@ -390,9 +401,9 @@ const styles = StyleSheet.create({
   locked: { opacity: 0.55 },
   note: { color: theme.color.warning, fontSize: 14, lineHeight: 21, fontFamily: theme.font.medium },
   error: { color: theme.color.warning, fontSize: 14, lineHeight: 21, fontFamily: theme.font.medium },
-  primaryButton: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.md, borderRadius: theme.radius.control, borderWidth: 2, borderColor: theme.color.accent, backgroundColor: theme.color.accent },
+  primaryButton: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.md, borderRadius: theme.radius.control, marginRight: 4, marginBottom: 5, backgroundColor: theme.color.accent, boxShadow: theme.shadow.button },
   primaryText: { flexShrink: 1, color: theme.color.white, fontSize: 16, fontFamily: theme.font.strong },
-  secondaryButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, borderRadius: theme.radius.control, borderWidth: 2, borderColor: theme.color.ink, backgroundColor: theme.color.paperLift },
+  secondaryButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, borderRadius: theme.radius.control, borderWidth: 1.5, borderColor: theme.color.ink, backgroundColor: 'transparent' },
   secondaryText: { color: theme.color.ink, fontSize: 16, fontFamily: theme.font.strong },
   pressed: { opacity: 0.8 },
   focused: { outlineColor: theme.color.focus, outlineStyle: 'solid', outlineWidth: 2 },

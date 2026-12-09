@@ -1,32 +1,30 @@
-// Bright & friendly: a light cream page, every card in its own soft tint, one coral action colour,
-// pill buttons, rounded cards and bold Thai type. Every colour and face in the app comes from here.
-// Text colours are checked at 4.5:1 or more on the tints they sit on.
+// Sticker: warm white paper, lime sticker cards with a white edge and a hard ink shadow,
+// pink pill buttons, sand cards for quiet things, extra-bold Thai heads.
+// Every colour and face in the app comes from here. Text pairs are 4.5:1 or more.
 export const theme = {
   color: {
-    paper: '#FFF8EE', // light cream page
-    paperAlt: '#FFEFDD',
-    paperDeep: '#F3E4D2',
-    paperLift: '#FFFFFF', // plain cards and fields
-    cardEdge: '#F0E2D0',
-    ink: '#1F1B2E', // navy ink
-    inkSoft: '#3B3650',
-    muted: '#5C566F',
-    pencil: '#6A6480',
-    rule: '#EADFD1',
-    white: '#FFFFFF', // text on coral
-    accent: '#C9432C', // coral: the main button, XP, the current tab
-    accentText: '#B33A25', // coral for text and icons: 4.8:1 or more on every tint
-    accentPale: '#FFE1D9',
-    focus: '#2F6FD6',
-    warning: '#B3261E',
+    paper: '#FFFDF8', // the page
+    paperAlt: '#EFE6D8', // sand: quiet cards
+    paperDeep: '#F5F0E7',
+    paperLift: '#FEFDFB', // white card stock and sticker edges
+    cardEdge: '#D5CDC0',
+    ink: '#1B1813',
+    inkSoft: '#312D27',
+    muted: '#5C534C', // 7.4:1 on paper, 6.1:1 on sand, 5.3:1 on lime
+    pencil: '#5C534C',
+    rule: '#D5CDC0',
+    white: '#FEFDFB', // text on pink and ink
+    accent: '#CA296B', // pink: the main button, the current tab
+    accentText: '#AB1C58', // pink for text: 6.8:1 on paper, 4.9:1 on lime
+    accentPale: '#F9DCE7',
+    focus: '#B30057',
+    warning: '#9E2A1E',
   },
-  /** One soft tint per kind of card, each with a deep shade for text and icons on it. */
-  tint: {
-    sky: '#D9EEFF', skyDeep: '#1C5A94',
-    mint: '#D4F4E2', mintDeep: '#17704A',
-    peach: '#FFE2CF', peachDeep: '#9A4216',
-    lemon: '#FFF0B3', lemonDeep: '#7A5C00',
-    lilac: '#ECE3FF', lilacDeep: '#5638A8',
+  /** The sticker colours. Lime carries the one card that matters most on a screen. */
+  sticker: {
+    lime: '#CBE560',
+    pink: '#CA296B',
+    ink: '#1B1813',
   },
   /** Profile rewards are named after their colours, so they keep them. */
   reward: {
@@ -39,13 +37,13 @@ export const theme = {
   font: {
     body: 'Noto Sans Thai',
     medium: 'Noto Sans Thai SemiBold',
-    strong: 'Noto Sans Thai SemiBold',
-    display: 'Noto Sans Thai Bold',
+    strong: 'Noto Sans Thai Bold',
+    display: 'Noto Sans Thai ExtraBold',
   },
   radius: {
-    card: 24,
+    card: 20,
     control: 999,
-    field: 14,
+    field: 15,
     round: 999,
   },
   space: {
@@ -57,8 +55,12 @@ export const theme = {
     xxl: 48,
   },
   shadow: {
-    /** A soft lift under cards. */
-    card: '0px 2px 0px rgba(31, 27, 46, 0.04), 0px 8px 24px -12px rgba(31, 27, 46, 0.18)',
+    /** A sticker: hard ink shadow, no blur. */
+    card: '4px 5px 0px #1B1813',
+    small: '2px 3px 0px #1B1813',
+    /** The pink pill: a white ring, then the hard shadow. */
+    button: '0px 0px 0px 4px #FEFDFB, 4px 5px 0px #1B1813',
+    pressed: '0px 0px 0px 4px #FEFDFB, 1px 1px 0px #1B1813',
   },
   motion: {
     short: 200,
