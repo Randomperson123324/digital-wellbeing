@@ -1,10 +1,13 @@
-/* Hallmark · shape: app screen · genre: playful · theme: Sticker (deal 2/3) · nav: three-tab native bar · signature: personalized offline quest · states: onboarding, today, quest, usage, squad, progress · sticker: sheet, Noto Sans Thai · contrast: token pairs checked · v2.0.0 */
-/* Hallmark · pre-emit critique: P4 H4 E3 S4 R4 V4 · weakest: E, screenshot review unavailable; web export bundles cleanly */
-/* Hallmark · copy and controls pass, system kept · web screenshots at 390 and 320 · waive 72 (40px button text spacing): owner asked to keep the look */
+/* Hallmark · shape: app screen · scope: app · genre: editorial · theme: Atelier (dealt 1/3, seed calm-phone-break-app-thai-11b3·deebfe55·2026-12-09·r0) · redesign: full · built: the project · nav: three-tab native bar · signature: the day's ledger, minutes in light type over a hairline meter, today's quest ruled below · states: tutorial, connect, onboarding, plan, usage, quest, quest running, zen, today, squad, progress · faces: Noto Sans Thai 300/400/600 (Atelier's Sentient and Hanken carry no Thai) · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H3 E4 S4 R4 V4 · weakest: H, no hero on an app screen; the ledger card carries the first screen */
+/* Hallmark · waive 26b · Button, TextButton, ChoiceChip and TabButton take pressed and disabled props and draw them in StyleSheet · React Native has no CSS pseudo-classes; states are drawn in code */
+/* Hallmark · answered: rewards keep their named colours (เขียว, ชมพู, ทอง) in theme.reward, outside the interface palette */
+/* Hallmark · dropped heart, edit-3, link-2, smartphone · icons the new composition does not use: numbered tutorial steps, a wordmark and a text demo line */
+/* Hallmark · dropped onPress={() => openRandomQuest(quest.id)} · สุ่มภารกิจ moved to the quest page per PLAN-simple-home.md, where it calls openRandomQuest(viewedQuest.id) */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather } from '@expo/vector-icons';
 import { useFonts } from 'expo-font';
-import { NotoSansThai_400Regular, NotoSansThai_600SemiBold, NotoSansThai_700Bold } from '@expo-google-fonts/noto-sans-thai';
+import { NotoSansThai_300Light, NotoSansThai_400Regular, NotoSansThai_600SemiBold } from '@expo-google-fonts/noto-sans-thai';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AccessibilityInfo,
@@ -153,9 +156,9 @@ const SAVE_FAILED = 'บันทึกออนไลน์ไม่สำเ�
 
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({
+    'Noto Sans Thai Light': NotoSansThai_300Light,
     'Noto Sans Thai': NotoSansThai_400Regular,
     'Noto Sans Thai SemiBold': NotoSansThai_600SemiBold,
-    'Noto Sans Thai Bold': NotoSansThai_700Bold,
   });
   const [data, setData] = useState<StoredState>(DEFAULTS);
   const [ready, setReady] = useState(false);
@@ -779,7 +782,7 @@ export default function App() {
   };
 
   if (!ready || (!fontsLoaded && !fontError)) {
-    return <View style={styles.loading}><ActivityIndicator color={theme.color.accent} /><Text style={styles.loadingText}>รอแป๊บนึงนะ…</Text></View>;
+    return <View style={styles.loading}><ActivityIndicator color={theme.color.ink} /><Text style={styles.loadingText}>รอแป๊บนึงนะ…</Text></View>;
   }
 
   return (
@@ -794,9 +797,11 @@ export default function App() {
             <Text style={styles.onboardingTitle}>ใช้แอปยังไง{ '\n' }แค่ 3 ขั้น</Text>
             <Text style={styles.body}>AETHER LINK ชวนคุณพักจอ แล้วไปทำสิ่งที่ชอบ</Text>
           </View>
-          <View style={styles.noteBand}><Feather name="heart" size={19} color={theme.color.ink} /><View style={styles.flexOne}><Text style={styles.fieldLabel}>1. เลือกสิ่งที่ชอบ</Text><Text style={styles.noteBandText}>เราจะหาภารกิจที่เข้ากับคุณ</Text></View></View>
-          <View style={styles.noteBand}><Feather name="edit-3" size={19} color={theme.color.ink} /><View style={styles.flexOne}><Text style={styles.fieldLabel}>2. กรอกเวลาเล่นมือถือ</Text><Text style={styles.noteBandText}>ดูในมือถือว่าวันนี้เล่นไปกี่นาที แล้วมากรอกทุกวัน</Text></View></View>
-          <View style={styles.noteBand}><Feather name="sun" size={19} color={theme.color.ink} /><View style={styles.flexOne}><Text style={styles.fieldLabel}>3. ทำภารกิจ รับ XP</Text><Text style={styles.noteBandText}>ภารกิจคือเรื่องสั้น ๆ ที่ทำนอกจอ ครบเวลาแล้วได้ XP เอาไปปลดล็อกของแต่งโปรไฟล์</Text></View></View>
+          <View style={styles.ruledList}>
+            <Step n={1} title="เลือกสิ่งที่ชอบ" body="เราจะหาภารกิจที่เข้ากับคุณ" />
+            <Step n={2} title="กรอกเวลาเล่นมือถือ" body="ดูในมือถือว่าวันนี้เล่นไปกี่นาที แล้วมากรอกทุกวัน" />
+            <Step n={3} title="ทำภารกิจ รับ XP" body="ภารกิจคือเรื่องสั้น ๆ ที่ทำนอกจอ ครบเวลาแล้วได้ XP เอาไปปลดล็อกของแต่งโปรไฟล์" />
+          </View>
           <Button label={data.interests.length ? 'กลับไปใช้แอป' : 'เริ่มเลย'} icon="arrow-right" onPress={data.interests.length ? skipTutorial : startOnline} />
           {!data.interests.length && <Button label="ลองโหมดตัวอย่าง" icon="smartphone" variant="secondary" onPress={() => chooseDemoMode()} />}
           <Text style={styles.demoNote}>แอปนี้ยังดูเวลาเล่นมือถือให้เองไม่ได้ ต้องกรอกเอง</Text>
@@ -807,7 +812,7 @@ export default function App() {
           {connect.status === 'loading' ? (
             <>
               <View accessibilityLiveRegion="polite" style={styles.connectRow}>
-                <ActivityIndicator color={theme.color.accent} />
+                <ActivityIndicator color={theme.color.ink} />
                 <Text style={styles.body}>กำลังต่อระบบออนไลน์…</Text>
               </View>
               <Button label="ใช้โหมดตัวอย่าง" icon="smartphone" variant="secondary" onPress={() => chooseDemoMode()} />
@@ -892,8 +897,8 @@ export default function App() {
           <BackButton label="กลับหน้าเดิม" onPress={leaveQuest} />
           <Text style={styles.screenTitle}>{viewedQuest.title}</Text>
           <Text style={styles.body}>{viewedQuest.description}</Text>
-          <View style={styles.questHero}>
-            <Text style={styles.questNumber}>{running?.questId === viewedQuest.id ? clock(secondsLeft) : viewedQuest.duration}</Text>
+          <View style={[styles.questHero, running?.questId === viewedQuest.id && styles.questHeroRunning]}>
+            <Text style={[styles.questNumber, running?.questId === viewedQuest.id && styles.questNumberRunning]}>{running?.questId === viewedQuest.id ? clock(secondsLeft) : viewedQuest.duration}</Text>
             <Text style={styles.questNumberLabel}>{running?.questId !== viewedQuest.id ? 'นาทีพักจอ' : secondsLeft > 0 ? 'เวลาที่เหลือ' : 'ครบเวลาแล้ว'}</Text>
           </View>
           <View style={styles.infoCard}>
@@ -939,6 +944,10 @@ export default function App() {
             <>
               <Button key="start" label="เริ่มภารกิจ" icon="play" onPress={() => startQuest(viewedQuest)} disabled={starting} />
               {fromRandom && <Button label="สุ่มใหม่" icon="shuffle" variant="secondary" onPress={() => openRandomQuest(viewedQuest.id)} disabled={starting} />}
+              <View style={styles.linkRow}>
+                {!fromRandom && <TextButton label="สุ่มภารกิจ" icon="shuffle" onPress={() => openRandomQuest(viewedQuest.id)} />}
+                <TextButton label={todayPlan ? 'เปลี่ยนแผน' : 'ตั้งแผนพักจอ'} icon={todayPlan ? 'repeat' : 'flag'} onPress={openPlan} />
+              </View>
             </>
           )}
           {!fromRandom && viewedQuest.id === recommended.id && <Text style={styles.demoNote}>เราเลือกภารกิจนี้จากสิ่งที่คุณชอบและเวลาที่คุณมี</Text>}
@@ -953,64 +962,68 @@ export default function App() {
                 {!online && (
                   // Demo says so where people look first, with a one-tap way to go online.
                   <View style={styles.demoBar}>
-                    <Feather name="smartphone" size={17} color={theme.color.ink} />
-                    <Text style={styles.noteBandText}>โหมดตัวอย่าง</Text>
+                    <Text style={[styles.helper, styles.flexShrink]}>โหมดตัวอย่าง</Text>
                     <TextButton label="ใช้ออนไลน์" icon="wifi" onPress={switchToOnline} />
                   </View>
                 )}
 
-                {running && runningQuest ? (
-                  <View style={[styles.questCard, styles.runningCard]}>
-                    <View style={styles.questCardTop}><View style={styles.questMark}><Feather name="clock" size={21} color={theme.color.ink} /></View><Text style={styles.questDuration}>{secondsLeft > 0 ? `เหลือ ${clock(secondsLeft)}` : 'ครบเวลาแล้ว'}</Text></View>
-                    <Text style={styles.questCardTitle}>กำลังทำ: {runningQuest.title}</Text>
-                    <Button label="กลับไปที่ภารกิจ" icon="arrow-right" onPress={() => openQuest(runningQuest)} />
+                <View style={styles.ledger}>
+                  <View style={styles.ledgerTop}>
+                    <Text style={[styles.cardLabel, styles.flexShrink]}>วันนี้เล่น{data.appName}ไป</Text>
+                    <Text style={styles.cardLabel}>{data.usageIsSample ? (online ? 'ยังไม่ได้กรอก' : 'ตัวเลขสมมติ') : 'คุณกรอกเอง'}</Text>
                   </View>
-                ) : (
-                  <>
-                <View style={styles.sectionHeader}><Text style={[styles.sectionTitle, styles.flexShrink]}>{overGoal ? 'ถึงเวลาพักแล้ว' : 'ภารกิจสำหรับคุณ'}</Text><Text style={styles.interestTag}>{interestLabels[quest.interest]}</Text></View>
-                <Pressable accessibilityRole="button" accessibilityLabel={todayPlan ? `ดูภารกิจ ${quest.title} ${todayPlan}` : `ดูภารกิจ ${quest.title}`}onFocus={() => setFocusedField('quest')} onBlur={() => setFocusedField(null)} onPress={() => openQuest()} style={({ pressed }) => [styles.questCard, pressed && styles.pressed, focusedField === 'quest' && styles.focused]}>
-                  <View style={styles.questCardTop}><Text style={styles.questDuration}>{quest.duration} นาที</Text></View>
-                  {todayPlan !== '' && <Text style={styles.planText}>{todayPlan}</Text>}
-                  {todayPlan === '' && <Text style={styles.questCardTitle}>{quest.title}</Text>}
-                  <Text style={styles.questCardBody}>{quest.description}</Text>
-                  <View style={styles.questCardBottom}><Text style={styles.xpText}>+{quest.xp + squadBonus} XP</Text><View style={styles.cardAction}><Text style={styles.cardActionText}>ดูภารกิจ</Text><Feather name="chevron-right" size={16} color={theme.color.white} /></View></View>
-                </Pressable>
-                <View style={styles.buttonRow}>
-                  <View style={styles.rowItem}><Button label={todayPlan ? 'เปลี่ยนแผน' : 'ตั้งแผนพักจอ'} icon={todayPlan ? 'repeat' : 'flag'} variant="secondary" onPress={openPlan} /></View>
-                  <View style={styles.rowItem}><Button label="สุ่มภารกิจ" icon="shuffle" variant="secondary" onPress={() => openRandomQuest(quest.id)} /></View>
-                  <View style={styles.rowItem}><Button label={zenActive ? 'กลับไปที่พักจอ' : 'พักจอ'} icon="moon" variant="secondary" onPress={openZen} /></View>
+                  <View style={styles.usageTop}>
+                    <Text style={styles.usageFigure}>{usageNow}<Text style={styles.usageUnit}> นาที</Text></Text>
+                    <Text style={[styles.statusText, overGoal && styles.statusOverText]}>{overGoal ? 'เล่นเกินแล้ว' : 'ยังไม่เกิน'}</Text>
+                  </View>
+                  <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.max(usagePercent * 100, 3)}%`, backgroundColor: overGoal ? theme.color.ink : theme.color.accent }]} /></View>
+                  <View style={styles.goalRow}>
+                    <Text style={[styles.goalLine, styles.flexShrink]}>ตั้งไว้ไม่เกิน {data.goal} นาที</Text>
+                    <TextButton label="แก้เวลา" icon="edit-2" onPress={() => { setErrors({}); setMinutesInput(String(usageNow)); setGoalInput(String(data.goal)); setScreen('usage'); }} />
+                  </View>
+                  <View style={styles.ledgerRule} />
+                  {running && runningQuest ? (
+                    <View style={styles.questRow}>
+                      <View style={styles.flexOne}>
+                        <Text style={styles.cardLabel}>{secondsLeft > 0 ? `เหลือ ${clock(secondsLeft)}` : 'ครบเวลาแล้ว'}</Text>
+                        <Text style={styles.questRowTitle}>กำลังทำ: {runningQuest.title}</Text>
+                      </View>
+                      <Feather name="clock" size={20} color={theme.color.ink} />
+                    </View>
+                  ) : (
+                    <Pressable accessibilityRole="button" accessibilityLabel={todayPlan ? `ดูภารกิจ ${quest.title} ${todayPlan}` : `ดูภารกิจ ${quest.title}`} onFocus={() => setFocusedField('quest')} onBlur={() => setFocusedField(null)} onPress={() => openQuest()} style={({ pressed }) => [styles.questRow, pressed && styles.pressed, focusedField === 'quest' && styles.focused]}>
+                      <View style={styles.flexOne}>
+                        <Text style={styles.cardLabel}>{overGoal ? 'ถึงเวลาพักแล้ว' : 'ภารกิจสำหรับคุณ'}</Text>
+                        <Text style={styles.questRowTitle}>{todayPlan !== '' ? todayPlan : quest.title}</Text>
+                        <Text style={styles.teaserBody}>{quest.description}</Text>
+                        <View style={styles.questMeta}>
+                          <Text style={styles.questMetaText}>{quest.duration} นาที</Text>
+                          <Text style={styles.questMetaText}>{interestLabels[quest.interest]}</Text>
+                          <Text style={styles.xpText}>+{quest.xp + squadBonus} XP</Text>
+                          <View style={styles.rowAction}><Text style={styles.rowActionText}>ดูภารกิจ</Text><Feather name="chevron-right" size={18} color={theme.color.ink} /></View>
+                        </View>
+                      </View>
+                    </Pressable>
+                  )}
                 </View>
-                  </>
-                )}
+
+                {running && runningQuest
+                  ? <Button label="กลับไปที่ภารกิจ" icon="arrow-right" onPress={() => openQuest(runningQuest)} />
+                  : <Button label={zenActive ? 'กลับไปที่พักจอ' : 'พักจอ'} icon="moon" onPress={openZen} />}
 
                 {friendRow && !running && (
                   <View style={styles.friendBox}>
-                    {!online && <View style={styles.samplePill}><Text style={styles.sampleText}>ตัวอย่าง</Text></View>}
+                    {!online && <Text style={styles.cardLabel}>ตัวอย่าง</Text>}
                     <Text style={styles.teaserTitle}>{`เพื่อนในทีม${friendRow.count === null ? '' : ` ${friendRow.count} คน`}กำลัง${friendRow.quest.title}อยู่ ไปด้วยไหม`}</Text>
                     <View style={styles.friendActions}>
-                      <View style={styles.friendAction}><Button label="ไปด้วย" icon="users" onPress={() => { openQuest(friendRow.quest); startQuest(friendRow.quest); }} /></View>
+                      <View style={styles.friendAction}><Button label="ไปด้วย" icon="users" variant="secondary" onPress={() => { openQuest(friendRow.quest); startQuest(friendRow.quest); }} /></View>
                       <View style={styles.friendAction}><Button label="ไว้ก่อน" icon="x" variant="secondary" onPress={() => setDismissedFriends((current) => [...current, friendRow.key])} /></View>
                     </View>
                   </View>
                 )}
 
-                <View style={styles.usagePanel}>
-                  <View style={styles.squadPanelTop}><Text style={[styles.cardLabel, styles.flexShrink]}>วันนี้เล่น{data.appName}ไป</Text><View style={styles.samplePill}><Text style={styles.sampleText}>{data.usageIsSample ? (online ? 'ยังไม่ได้กรอก' : 'ตัวเลขสมมติ') : 'คุณกรอกเอง'}</Text></View></View>
-                  <View style={styles.usageTop}>
-                    <View><Text style={styles.usageFigure}>{usageNow}<Text style={styles.usageUnit}> นาที</Text></Text></View>
-                    <View style={[styles.statusPill, overGoal ? styles.statusOver : styles.statusOk]}>
-                      <Text style={[styles.statusText, overGoal ? styles.statusOverText : styles.statusOkText]}>{overGoal ? 'เล่นเกินแล้ว' : 'ยังไม่เกิน'}</Text>
-                    </View>
-                  </View>
-                  <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.max(usagePercent * 100, 3)}%`, backgroundColor: overGoal ? theme.color.accent : theme.color.accentAlt }]} /></View>
-                  <View style={styles.goalRow}>
-                    <Text style={[styles.goalLine, styles.flexShrink]}>ตั้งไว้ไม่เกิน {data.goal} นาที</Text>
-                    <TextButton label="แก้เวลา" icon="edit-2" onPress={() => { setErrors({}); setMinutesInput(String(usageNow)); setGoalInput(String(data.goal)); setScreen('usage'); }} />
-                  </View>
-                </View>
-
                 <Pressable accessibilityRole="button" onFocus={() => setFocusedField('teaser')} onBlur={() => setFocusedField(null)} onPress={() => setTab('squad')} style={({ pressed }) => [styles.squadTeaser, pressed && styles.pressed, focusedField === 'teaser' && styles.focused]}>
-                  <View style={styles.questMark}><Feather name="users" size={20} color={theme.color.ink} /></View>
+                  <Feather name="users" size={20} color={theme.color.ink} />
                   <View style={styles.flexOne}><Text style={styles.teaserTitle}>{data.squadName ? 'ดูทีมของคุณ' : 'สร้างทีม'}</Text><Text style={styles.teaserBody}>ชวนเพื่อนมาทำภารกิจด้วยกัน</Text></View><Feather name="chevron-right" size={18} color={theme.color.inkSoft} />
                 </Pressable>
               </>
@@ -1061,7 +1074,7 @@ export default function App() {
                   {(online ? friendsZen.length > 0 : true) && (
                     <>
                       <View style={styles.squadRule} />
-                      <View style={styles.squadPanelTop}><Text style={styles.cardLabel}>กำลังพักจอ</Text>{!online && <View style={styles.samplePill}><Text style={styles.sampleText}>ตัวอย่าง</Text></View>}</View>
+                      <View style={styles.squadPanelTop}><Text style={styles.cardLabel}>กำลังพักจอ</Text>{!online && <Text style={styles.cardLabel}>ตัวอย่าง</Text>}</View>
                       {online
                         ? friendsZen.map((friend, index) => <Text key={`${friend.name}-${index}`} style={styles.teaserBody}>{`${friend.name} พักจอถึง ${clockTime(friend.endsAt)}`}</Text>)
                         : <Text style={styles.teaserBody}>เพื่อนสมมติกำลังพักจออยู่ เพื่อนในทีมจริงจะเห็นแบบนี้</Text>}
@@ -1089,7 +1102,7 @@ export default function App() {
                 </View>
                 <Text style={styles.sectionTitle}>ทำอะไรไปแล้วบ้าง</Text>
                 {data.completed.length ? [...data.completed].reverse().map((entry, index) => (
-                  <View key={`${entry.title}-${index}`} style={styles.logRow}><View style={styles.logCheck}><Feather name="check" size={15} color={theme.color.ink} /></View><Text style={styles.logTitle}>{entry.title}</Text><Text style={styles.logXP}>+{entry.xp} XP</Text></View>
+                  <View key={`${entry.title}-${index}`} style={styles.logRow}><View style={styles.logCheck}><Feather name="check" size={14} color={theme.color.accent} /></View><Text style={styles.logTitle}>{entry.title}</Text><Text style={styles.logXP}>+{entry.xp} XP</Text></View>
                 )) : (
                   <View style={styles.emptyState}><View style={styles.emptyMark}><Feather name="sun" size={22} color={theme.color.ink} /></View><Text style={styles.emptyTitle}>ภารกิจแรกรอคุณอยู่</Text><Text style={styles.body}>ลองไปทำสิ่งที่ชอบสักพักดูสิ</Text><Button label="ดูภารกิจเลย" icon="arrow-right" onPress={() => { setTab('today'); openQuest(); }} compact /></View>
                 )}
@@ -1146,7 +1159,11 @@ function PageTransition({ from: fromProp, children }: { from: number; children: 
 
 function Brand({ onHelp }: { onHelp?: () => void }) {
   const [focused, setFocused] = useState(false);
-  return <View style={styles.brand}><View style={styles.brandMark}><Feather name="link-2" size={17} color={theme.color.ink} /></View><Text style={styles.brandName}>AETHER LINK</Text>{onHelp ? <Pressable accessibilityRole="button" onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onHelp} style={({ pressed }) => [styles.helpButton, pressed && styles.pressed, focused && styles.focused]}><Feather name="help-circle" size={16} color={theme.color.ink} /><Text style={styles.helpText}>ดูวิธีใช้</Text></Pressable> : <Text style={styles.brandNote}>เวลาเป็นของคุณ</Text>}</View>;
+  return <View style={styles.brand}><Text style={styles.brandName}>AETHER LINK</Text>{onHelp ? <Pressable accessibilityRole="button" onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onHelp} style={({ pressed }) => [styles.helpButton, pressed && styles.pressed, focused && styles.focused]}><Feather name="help-circle" size={16} color={theme.color.ink} /><Text style={styles.helpText}>ดูวิธีใช้</Text></Pressable> : <Text style={styles.brandNote}>เวลาเป็นของคุณ</Text>}</View>;
+}
+
+function Step({ n, title, body }: { n: number; title: string; body: string }) {
+  return <View style={styles.step}><Text style={styles.stepNumber}>{n}</Text><View style={styles.flexOne}><Text style={styles.stepTitle}>{title}</Text><Text style={styles.teaserBody}>{body}</Text></View></View>;
 }
 
 function PageHeader({ title, body }: { title: string; body: string }) {
@@ -1168,7 +1185,7 @@ function PlanCard({ sentence, onPress }: { sentence: string; onPress: () => void
 
 function ChoiceChip({ label, selected, onPress, radio = false }: { label: string; selected: boolean; onPress: () => void; radio?: boolean }) {
   const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole={radio ? 'radio' : 'checkbox'}accessibilityState={{ checked: selected }} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.choiceChip, selected && styles.choiceChipSelected, pressed && styles.pressed, focused && styles.focused]}><Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>{label}</Text>{selected && <Feather name="check" size={15} color={theme.color.white} />}</Pressable>;
+  return <Pressable accessibilityRole={radio ? 'radio' : 'checkbox'}accessibilityState={{ checked: selected }} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.choiceChip, selected && styles.choiceChipSelected, pressed && styles.pressed, focused && styles.focused]}><Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>{label}</Text>{selected && <Feather name="check" size={15} color={theme.color.ink} />}</Pressable>;
 }
 
 function Button({ label, icon, onPress, compact = false, disabled = false, variant = 'primary' }: { label: string; icon: keyof typeof Feather.glyphMap; onPress: () => void; compact?: boolean; disabled?: boolean; variant?: 'primary' | 'secondary' }) {
@@ -1191,131 +1208,153 @@ function TabButton({ label, icon, selected, onPress }: { label: string; icon: ke
   return <Pressable accessibilityRole="tab" accessibilityState={{ selected }} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.tabItem, selected && styles.tabItemSelected, pressed && styles.pressed, focused && styles.tabFocused]}><Feather name={icon} size={19} color={selected ? theme.color.ink : theme.color.muted} /><Text style={[styles.tabLabel, selected && styles.tabLabelSelected]}>{label}</Text></Pressable>;
 }
 
+// Atelier, on a phone: limewash paper, umber ink, cotton card stock lit from the top left,
+// hairlines between rows, light heads, one slate signal for progress, links and focus.
+const stock = {
+  borderRadius: theme.radius.card,
+  backgroundColor: theme.color.paperLift,
+  borderWidth: 1,
+  borderColor: theme.color.cardEdge,
+  boxShadow: theme.shadow.card,
+} as const;
+
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: theme.color.paper },
-  runningCard: { gap: theme.space.md },
-  pageHeader: { gap: theme.space.xs },
-  demoBar: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingLeft: theme.space.md, paddingRight: theme.space.xs, borderRadius: theme.radius.field, backgroundColor: theme.color.paperAlt },
-  // Two equal buttons side by side, stacked when a phone is too narrow for both.
-  buttonRow: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm },
-  rowItem: { flexGrow: 1, flexBasis: 150 },
-  goalRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.xs },
-  infoCard: { padding: theme.space.md, borderRadius: theme.radius.field, backgroundColor: theme.color.paperLift, borderWidth: 1, borderColor: theme.color.rule, gap: theme.space.md },
-  infoLink: { marginLeft: -8, marginVertical: -theme.space.xs },
-  infoRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm },
   page: { flex: 1 },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: theme.space.md, backgroundColor: theme.color.paper },
   loadingText: { color: theme.color.inkSoft, fontSize: 16, fontFamily: theme.font.body },
   screenContent: { width: '100%', maxWidth: 520, alignSelf: 'center', paddingHorizontal: theme.space.lg, paddingTop: theme.space.md, paddingBottom: theme.space.xl, gap: theme.space.md },
   onboardingWrap: { width: '100%', maxWidth: 520, alignSelf: 'center', flexGrow: 1, justifyContent: 'center', paddingHorizontal: theme.space.lg, paddingTop: theme.space.xl, paddingBottom: theme.space.xl, gap: theme.space.md },
-  brand: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, marginBottom: theme.space.md },
-  brandMark: { width: 34, height: 34, borderRadius: 12, backgroundColor: theme.color.accentAlt, alignItems: 'center', justifyContent: 'center', borderColor: theme.color.white, borderWidth: 3, shadowColor: theme.color.rule, shadowOffset: theme.shadow.offset, shadowOpacity: theme.shadow.opacity, shadowRadius: theme.shadow.radius, elevation: theme.shadow.elevation },
-  brandName: { color: theme.color.ink, fontSize: 15, fontFamily: theme.font.display, textTransform: 'uppercase', letterSpacing: 0.3 },
-  brandNote: { marginLeft: 'auto', color: theme.color.muted, fontSize: 13, fontFamily: theme.font.medium },
-  onboardingCopy: { paddingTop: theme.space.xl, paddingBottom: theme.space.md, gap: theme.space.sm },
-  onboardingTitle: { color: theme.color.ink, fontSize: 36, lineHeight: 40, fontFamily: theme.font.display, textTransform: 'uppercase' },
-  screenTitle: { color: theme.color.ink, fontSize: 30, lineHeight: 35, fontFamily: theme.font.display, textTransform: 'uppercase' },
-  body: { color: theme.color.inkSoft, fontSize: 16, lineHeight: 24, fontFamily: theme.font.body },
-  helper: { color: theme.color.muted, fontSize: 14, lineHeight: 20, fontFamily: theme.font.body },
-  sectionTitle: { color: theme.color.ink, fontSize: 21, lineHeight: 27, fontFamily: theme.font.display, textTransform: 'uppercase' },
-  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm, paddingVertical: theme.space.sm },
-  choiceChip: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: theme.space.md, borderRadius: theme.radius.control, borderWidth: 2, borderColor: theme.color.rule, backgroundColor: theme.color.paperLift },
-  choiceChipSelected: { borderColor: theme.color.ink, backgroundColor: theme.color.ink },
-  choiceText: { color: theme.color.ink, fontSize: 15, fontFamily: theme.font.medium },
-  choiceTextSelected: { color: theme.color.white },
-  primaryButton: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, borderRadius: theme.radius.control, backgroundColor: theme.color.accentDeep, shadowColor: theme.color.rule, shadowOffset: theme.shadow.offset, shadowOpacity: theme.shadow.opacity, shadowRadius: theme.shadow.radius, elevation: theme.shadow.elevation },
-  primaryButtonCompact: { minHeight: 44, alignSelf: 'flex-start', marginTop: theme.space.md, paddingHorizontal: theme.space.md },
-  primaryText: { color: theme.color.white, fontSize: 16, lineHeight: 24, fontFamily: theme.font.strong },
-  buttonPressed: { transform: [{ translateY: 2 }], shadowOffset: { width: 0, height: 2 } },
-  buttonFocused: { outlineColor: theme.color.focus, outlineWidth: 2 },
-  buttonDisabled: { opacity: 0.55 },
-  pressed: { opacity: 0.82 },
-  focused: { outlineColor: theme.color.focus, outlineWidth: 2 },
-  demoNote: { color: theme.color.muted, fontSize: 13, lineHeight: 19, textAlign: 'center', paddingHorizontal: theme.space.sm, paddingTop: theme.space.sm, fontFamily: theme.font.body },
-  flexOne: { flex: 1, minWidth: 0, gap: 4 },
-  samplePill: { alignSelf: 'flex-start', borderRadius: theme.radius.control, backgroundColor: theme.color.paperAlt, borderWidth: 1, borderColor: theme.color.rule, paddingHorizontal: 10, paddingVertical: 6 },
-  sampleText: { color: theme.color.ink, fontSize: 12, fontFamily: theme.font.strong },
-  usagePanel: { padding: theme.space.md, borderRadius: theme.radius.card, backgroundColor: theme.color.paperLift, borderColor: theme.color.white, borderWidth: 5, shadowColor: theme.color.rule, shadowOffset: theme.shadow.offset, shadowOpacity: theme.shadow.opacity, shadowRadius: theme.shadow.radius, elevation: theme.shadow.elevation, gap: theme.space.sm },
-  usageTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.sm },
-  cardLabel: { color: theme.color.muted, fontSize: 13, lineHeight: 18, fontFamily: theme.font.medium },
-  usageFigure: { color: theme.color.ink, fontSize: 40, lineHeight: 45, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
-  usageUnit: { color: theme.color.inkSoft, fontSize: 16, fontFamily: theme.font.medium },
-  statusPill: { borderRadius: theme.radius.control, paddingVertical: 7, paddingHorizontal: 10 },
-  statusOver: { backgroundColor: theme.color.accentPale },
-  statusOk: { backgroundColor: theme.color.successPale },
-  statusText: { fontSize: 12, fontFamily: theme.font.strong },
-  statusOverText: { color: theme.color.accentDeep },
-  statusOkText: { color: theme.color.success },
-  progressTrack: { height: 10, borderRadius: 8, backgroundColor: theme.color.paperAlt, overflow: 'hidden' },
-  progressFill: { height: '100%', borderRadius: 8 },
-  goalLine: { color: theme.color.inkSoft, fontSize: 14, fontFamily: theme.font.body },
-  sectionHeader: { minHeight: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.sm, marginTop: theme.space.sm },
-  interestTag: { color: theme.color.ink, backgroundColor: theme.color.paperAlt, borderWidth: 1, borderColor: theme.color.rule, paddingHorizontal: 11, paddingVertical: 6, borderRadius: theme.radius.control, fontSize: 13, fontFamily: theme.font.strong },
-  questCard: { padding: theme.space.md, borderRadius: theme.radius.card, borderWidth: 5, borderColor: theme.color.white, backgroundColor: theme.color.accentPale, shadowColor: theme.color.rule, shadowOffset: theme.shadow.offset, shadowOpacity: theme.shadow.opacity, shadowRadius: theme.shadow.radius, elevation: theme.shadow.elevation },
-  questCardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  questMark: { width: 42, height: 42, borderRadius: 15, backgroundColor: theme.color.accentAlt, alignItems: 'center', justifyContent: 'center' },
-  questDuration: { color: theme.color.ink, fontSize: 14, fontFamily: theme.font.medium },
-  questCardTitle: { color: theme.color.ink, fontSize: 23, lineHeight: 28, fontFamily: theme.font.display, textTransform: 'uppercase', marginTop: theme.space.md },
-  questCardBody: { color: theme.color.inkSoft, fontSize: 15, lineHeight: 22, marginTop: 4, fontFamily: theme.font.body },
-  questCardBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: theme.space.md },
-  xpText: { color: theme.color.accentDeep, fontSize: 15, fontFamily: theme.font.strong },
-  squadTeaser: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, padding: theme.space.sm, borderBottomWidth: 1, borderBottomColor: theme.color.rule },
-  teaserTitle: { color: theme.color.ink, fontSize: 15, lineHeight: 20, fontFamily: theme.font.strong },
-  teaserBody: { color: theme.color.inkSoft, fontSize: 14, lineHeight: 20, fontFamily: theme.font.body },
-  tabBar: { width: '100%', maxWidth: 520, alignSelf: 'center', flexDirection: 'row', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: theme.color.rule, backgroundColor: theme.color.paper, paddingTop: 7, paddingBottom: 4, paddingHorizontal: theme.space.sm },
-  tabItem: { minWidth: 82, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 2, borderRadius: theme.radius.field },
-  tabItemSelected: { backgroundColor: theme.color.accentAlt },
-  tabLabel: { color: theme.color.muted, fontSize: 12, fontFamily: theme.font.medium },
+
+  // Chrome
+  brand: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: theme.space.sm },
+  brandName: { color: theme.color.ink, fontSize: 17, lineHeight: 24, fontFamily: theme.font.display },
+  brandNote: { marginLeft: 'auto', color: theme.color.muted, fontSize: 14, fontFamily: theme.font.body },
+  helpButton: { marginLeft: 'auto', minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, borderRadius: theme.radius.control },
+  helpText: { color: theme.color.ink, fontSize: 14, fontFamily: theme.font.body },
+  noticeBar: { width: '100%', maxWidth: 520, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, paddingVertical: theme.space.sm, backgroundColor: theme.color.paperAlt, borderTopWidth: 1, borderTopColor: theme.color.rule },
+  tabBar: { width: '100%', maxWidth: 520, alignSelf: 'center', flexDirection: 'row', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: theme.color.rule, backgroundColor: theme.color.paper, paddingBottom: 4, paddingHorizontal: theme.space.sm },
+  // The current tab is marked by a slate rule on top, so nothing shifts when it moves.
+  tabItem: { minWidth: 82, minHeight: 54, alignItems: 'center', justifyContent: 'center', gap: 2, borderTopWidth: 2, borderTopColor: 'transparent' },
+  tabItemSelected: { borderTopColor: theme.color.accent },
+  tabLabel: { color: theme.color.muted, fontSize: 12, fontFamily: theme.font.body },
   tabLabelSelected: { color: theme.color.ink, fontFamily: theme.font.strong },
   tabFocused: { outlineColor: theme.color.focus, outlineWidth: 2 },
-  fieldGroup: { gap: theme.space.xs, marginTop: theme.space.sm },
-  fieldLabel: { color: theme.color.ink, fontSize: 14, fontFamily: theme.font.strong },
-  input: { minHeight: 44, paddingHorizontal: theme.space.md, borderWidth: 2, borderColor: theme.color.ink, borderRadius: theme.radius.field, backgroundColor: theme.color.paperLift, color: theme.color.ink, fontSize: 17, fontFamily: theme.font.body },
-  inputFocused: { outlineColor: theme.color.focus, outlineWidth: 2 },
-  noteBand: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, padding: theme.space.md, borderRadius: theme.radius.field, backgroundColor: theme.color.paperAlt },
-  noteBandText: { flex: 1, color: theme.color.inkSoft, fontSize: 14, lineHeight: 20, fontFamily: theme.font.body },
-  backButton: { minHeight: 44, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: theme.space.xs, paddingHorizontal: 8, borderRadius: theme.radius.field },
-  backText: { color: theme.color.ink, fontSize: 14, fontFamily: theme.font.strong },
-  questHero: { minHeight: 150, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.card, backgroundColor: theme.color.accentAlt, borderWidth: 5, borderColor: theme.color.white },
-  questNumber: { color: theme.color.ink, fontSize: 66, lineHeight: 72, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
-  questNumberLabel: { color: theme.color.ink, fontSize: 14, fontFamily: theme.font.medium },
-  questStepText: { flex: 1, color: theme.color.inkSoft, fontSize: 15, lineHeight: 22, fontFamily: theme.font.body },
-  rewardValue: { color: theme.color.ink, fontSize: 18, fontFamily: theme.font.strong },
-  squadPanel: { padding: theme.space.md, borderRadius: theme.radius.card, backgroundColor: theme.color.paperLift, borderWidth: 1, borderColor: theme.color.rule, gap: theme.space.sm, marginTop: theme.space.lg },
-  squadPanelTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.xs },
-  squadName: { color: theme.color.ink, fontSize: 27, lineHeight: 32, fontFamily: theme.font.display, textTransform: 'uppercase' },
-  memberLabel: { color: theme.color.inkSoft, fontSize: 14, fontFamily: theme.font.medium, marginLeft: 4 },
-  squadRule: { height: 1, backgroundColor: theme.color.ink, opacity: 0.2, marginVertical: theme.space.xs },
-  squadQuestTitle: { color: theme.color.ink, fontSize: 19, lineHeight: 25, fontFamily: theme.font.strong },
-  progressStats: { flexDirection: 'row', alignItems: 'center', paddingVertical: theme.space.md, borderBottomWidth: 1, borderBottomColor: theme.color.rule, marginBottom: theme.space.md },
-  statBlock: { flex: 1, alignItems: 'flex-start', gap: 2, paddingHorizontal: theme.space.sm },
-  statValue: { color: theme.color.ink, fontSize: 26, lineHeight: 32, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
-  statLabel: { color: theme.color.muted, fontSize: 13, fontFamily: theme.font.body },
-  statRule: { height: 40, width: 1, backgroundColor: theme.color.rule },
-  logRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, borderBottomWidth: 1, borderBottomColor: theme.color.rule },
-  logCheck: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.color.accentAlt },
-  logTitle: { flex: 1, color: theme.color.ink, fontSize: 15, fontFamily: theme.font.medium },
-  logXP: { color: theme.color.success, fontSize: 14, fontFamily: theme.font.strong },
-  emptyState: { alignItems: 'flex-start', gap: theme.space.sm, paddingVertical: theme.space.lg },
-  emptyMark: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 15, backgroundColor: theme.color.paperAlt },
-  emptyTitle: { color: theme.color.ink, fontSize: 18, fontFamily: theme.font.strong },
-  helpButton: { marginLeft: 'auto', minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, borderRadius: theme.radius.field },
-  helpText: { color: theme.color.ink, fontSize: 14, fontFamily: theme.font.medium },
-  fieldError: { color: theme.color.accentDeep, fontSize: 14, lineHeight: 20, fontFamily: theme.font.medium },
+
+  // Type
+  onboardingCopy: { paddingTop: theme.space.lg, paddingBottom: theme.space.sm, gap: theme.space.sm },
+  onboardingTitle: { color: theme.color.ink, fontSize: 38, lineHeight: 52, fontFamily: theme.font.display },
+  pageHeader: { gap: 4 },
+  screenTitle: { color: theme.color.ink, fontSize: 32, lineHeight: 46, fontFamily: theme.font.display },
+  sectionTitle: { color: theme.color.ink, fontSize: 22, lineHeight: 32, fontFamily: theme.font.display, marginTop: theme.space.sm },
+  body: { color: theme.color.inkSoft, fontSize: 16, lineHeight: 26, fontFamily: theme.font.body },
+  helper: { color: theme.color.muted, fontSize: 14, lineHeight: 21, fontFamily: theme.font.body },
+  cardLabel: { color: theme.color.muted, fontSize: 14, lineHeight: 21, fontFamily: theme.font.body },
+  demoNote: { color: theme.color.muted, fontSize: 14, lineHeight: 21, textAlign: 'center', paddingHorizontal: theme.space.sm, paddingTop: theme.space.xs, fontFamily: theme.font.body },
+  teaserTitle: { color: theme.color.ink, fontSize: 16, lineHeight: 24, fontFamily: theme.font.strong },
+  teaserBody: { color: theme.color.inkSoft, fontSize: 15, lineHeight: 23, fontFamily: theme.font.body },
+  fieldError: { color: theme.color.warning, fontSize: 14, lineHeight: 21, fontFamily: theme.font.medium },
+  flexOne: { flex: 1, minWidth: 0, gap: 4 },
   flexShrink: { flexShrink: 1 },
-  secondaryButton: { minHeight: 48, paddingHorizontal: theme.space.sm, borderWidth: 1.5, borderColor: theme.color.ink, backgroundColor: theme.color.paperLift, shadowOpacity: 0, elevation: 0 },
+
+  // Tutorial steps: a ruled list, the numerals in slate.
+  ruledList: { borderTopWidth: 1, borderTopColor: theme.color.ink, marginTop: theme.space.xs },
+  step: { flexDirection: 'row', alignItems: 'flex-start', gap: theme.space.md, paddingVertical: theme.space.md, borderBottomWidth: 1, borderBottomColor: theme.color.rule },
+  stepNumber: { width: 28, color: theme.color.accent, fontSize: 30, lineHeight: 36, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
+  stepTitle: { color: theme.color.ink, fontSize: 17, lineHeight: 26, fontFamily: theme.font.strong },
+
+  // Controls
+  primaryButton: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, borderRadius: theme.radius.control, borderWidth: 1, borderColor: theme.color.ink, backgroundColor: theme.color.ink },
+  primaryButtonCompact: { minHeight: 44, alignSelf: 'flex-start', marginTop: theme.space.sm, paddingHorizontal: theme.space.md },
+  primaryText: { color: theme.color.white, fontSize: 16, lineHeight: 24, fontFamily: theme.font.strong },
+  secondaryButton: { minHeight: 48, paddingHorizontal: theme.space.md, backgroundColor: 'transparent' },
   secondaryText: { color: theme.color.ink },
-  cardAction: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: theme.space.md, borderRadius: theme.radius.control, backgroundColor: theme.color.accentDeep },
-  cardActionText: { color: theme.color.white, fontSize: 14, fontFamily: theme.font.strong },
+  buttonPressed: { opacity: 0.85 },
+  buttonFocused: { outlineColor: theme.color.focus, outlineWidth: 2, outlineOffset: 2 },
+  buttonDisabled: { opacity: 0.55 },
+  pressed: { opacity: 0.8 },
+  focused: { outlineColor: theme.color.focus, outlineWidth: 2 },
+  backButton: { minHeight: 44, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: theme.space.xs, paddingHorizontal: 8, marginLeft: -8, borderRadius: theme.radius.control },
+  backText: { color: theme.color.ink, fontSize: 15, fontFamily: theme.font.body, textDecorationLine: 'underline', textDecorationColor: theme.color.accent },
+  linkRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: theme.space.lg },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.xs, paddingVertical: theme.space.xs },
+  choiceChip: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: theme.space.md, borderRadius: theme.radius.control, borderWidth: 1, borderColor: theme.color.rule, backgroundColor: theme.color.paperLift },
+  choiceChipSelected: { borderColor: theme.color.ink, borderWidth: 1.5, backgroundColor: theme.color.paperLift },
+  choiceText: { color: theme.color.inkSoft, fontSize: 15, fontFamily: theme.font.body },
+  choiceTextSelected: { color: theme.color.ink, fontFamily: theme.font.strong },
+  fieldGroup: { gap: theme.space.xs, marginTop: theme.space.sm },
+  fieldLabel: { color: theme.color.ink, fontSize: 15, fontFamily: theme.font.strong },
+  input: { minHeight: 48, paddingHorizontal: theme.space.md, borderWidth: 1, borderColor: theme.color.inkSoft, borderRadius: theme.radius.field, backgroundColor: theme.color.paperLift, color: theme.color.ink, fontSize: 17, fontFamily: theme.font.body },
+  inputFocused: { borderColor: theme.color.ink, outlineColor: theme.color.focus, outlineWidth: 2 },
+  samplePill: { alignSelf: 'flex-start', borderRadius: theme.radius.control, borderWidth: 1, borderColor: theme.color.rule, paddingHorizontal: 8, paddingVertical: 2 },
+  sampleText: { color: theme.color.muted, fontSize: 13, lineHeight: 19, fontFamily: theme.font.body },
+  noteBand: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingVertical: theme.space.sm, borderTopWidth: 1, borderBottomWidth: 1, borderColor: theme.color.rule },
+  noteBandText: { flex: 1, color: theme.color.inkSoft, fontSize: 14, lineHeight: 21, fontFamily: theme.font.body },
+  demoBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.sm, marginTop: -theme.space.xs },
   connectRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingVertical: theme.space.lg },
-  joinBox: { paddingTop: theme.space.md, borderTopWidth: 1, borderTopColor: theme.color.rule },
   modeRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm },
-  noticeBar: { width: '100%', maxWidth: 520, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, paddingVertical: theme.space.sm, backgroundColor: theme.color.paperAlt },
-  planCard: { flexDirection: 'row', alignItems: 'center', gap: theme.space.md, minHeight: 96 },
-  planCardText: { flex: 1, color: theme.color.ink, fontSize: 18, lineHeight: 27, fontFamily: theme.font.strong },
-  planText: { color: theme.color.ink, fontSize: 18, lineHeight: 27, marginTop: theme.space.md, fontFamily: theme.font.strong },
-  friendBox: { padding: theme.space.md, borderRadius: theme.radius.field, backgroundColor: theme.color.paperAlt, gap: theme.space.sm },
+
+  // Today: the day's ledger
+  ledger: { ...stock, paddingHorizontal: theme.space.lg, paddingVertical: theme.space.md, gap: theme.space.xs },
+  ledgerTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.xs },
+  usageTop: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: theme.space.sm },
+  usageFigure: { color: theme.color.ink, fontSize: 60, lineHeight: 70, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
+  usageUnit: { color: theme.color.inkSoft, fontSize: 18, fontFamily: theme.font.body },
+  statusText: { color: theme.color.muted, fontSize: 14, fontFamily: theme.font.body },
+  statusOverText: { color: theme.color.ink, fontFamily: theme.font.strong },
+  progressTrack: { height: 3, backgroundColor: theme.color.paperDeep, overflow: 'hidden' },
+  progressFill: { height: '100%' },
+  goalRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.xs },
+  goalLine: { color: theme.color.muted, fontSize: 14, fontFamily: theme.font.body },
+  ledgerRule: { height: 1, backgroundColor: theme.color.rule, marginVertical: 4 },
+  questRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space.md, paddingVertical: theme.space.xs, borderRadius: theme.radius.control },
+  questRowTitle: { color: theme.color.ink, fontSize: 22, lineHeight: 32, fontFamily: theme.font.display },
+  questMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: theme.space.md, marginTop: 4 },
+  questMetaText: { color: theme.color.muted, fontSize: 14, fontFamily: theme.font.body },
+  xpText: { color: theme.color.accent, fontSize: 14, fontFamily: theme.font.strong },
+  rowAction: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 2 },
+  rowActionText: { color: theme.color.ink, fontSize: 14, fontFamily: theme.font.body, textDecorationLine: 'underline', textDecorationColor: theme.color.accent },
+  friendBox: { paddingVertical: theme.space.md, gap: theme.space.sm, borderTopWidth: 1, borderBottomWidth: 1, borderColor: theme.color.rule },
   // Side by side when there is room, stacked on narrow phones.
   friendActions: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.sm },
   friendAction: { flexGrow: 1, flexBasis: 140 },
+  squadTeaser: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: theme.space.md, paddingVertical: theme.space.sm, borderBottomWidth: 1, borderBottomColor: theme.color.rule },
+
+  // Quest
+  questHero: { ...stock, minHeight: 168, alignItems: 'center', justifyContent: 'center', paddingVertical: theme.space.lg },
+  questHeroRunning: { minHeight: 240 },
+  questNumber: { color: theme.color.ink, fontSize: 72, lineHeight: 84, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
+  questNumberRunning: { fontSize: 88, lineHeight: 104 },
+  questNumberLabel: { color: theme.color.muted, fontSize: 14, fontFamily: theme.font.body },
+  infoCard: { borderTopWidth: 1, borderTopColor: theme.color.ink, gap: 0 },
+  infoRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, paddingVertical: theme.space.sm, borderBottomWidth: 1, borderBottomColor: theme.color.rule },
+  infoLink: { paddingVertical: 4 },
+  questStepText: { flex: 1, color: theme.color.inkSoft, fontSize: 15, lineHeight: 23, fontFamily: theme.font.body },
+  rewardValue: { color: theme.color.ink, fontSize: 18, fontFamily: theme.font.strong, fontVariant: ['tabular-nums'] },
+  questCard: { ...stock, padding: theme.space.md },
+  planCard: { flexDirection: 'row', alignItems: 'center', gap: theme.space.md, minHeight: 88 },
+  planCardText: { flex: 1, color: theme.color.ink, fontSize: 19, lineHeight: 30, fontFamily: theme.font.display },
+
+  // Team
+  joinBox: { paddingTop: theme.space.md, borderTopWidth: 1, borderTopColor: theme.color.rule },
+  squadPanel: { ...stock, padding: theme.space.lg, gap: theme.space.sm, marginTop: theme.space.md },
+  squadPanelTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.xs },
+  squadName: { color: theme.color.ink, fontSize: 30, lineHeight: 42, fontFamily: theme.font.display },
+  memberLabel: { color: theme.color.muted, fontSize: 14, fontFamily: theme.font.body, marginLeft: 4 },
+  squadRule: { height: 1, backgroundColor: theme.color.rule, marginVertical: theme.space.xs },
+  squadQuestTitle: { color: theme.color.ink, fontSize: 21, lineHeight: 30, fontFamily: theme.font.display },
+
+  // Progress
+  progressStats: { flexDirection: 'row', alignItems: 'center', paddingVertical: theme.space.md, borderTopWidth: 1, borderTopColor: theme.color.ink, borderBottomWidth: 1, borderBottomColor: theme.color.rule },
+  statBlock: { flex: 1, alignItems: 'flex-start', gap: 2, paddingHorizontal: theme.space.sm },
+  statValue: { color: theme.color.ink, fontSize: 34, lineHeight: 44, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
+  statLabel: { color: theme.color.muted, fontSize: 14, fontFamily: theme.font.body },
+  statRule: { height: 44, width: 1, backgroundColor: theme.color.rule },
+  logRow: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, borderBottomWidth: 1, borderBottomColor: theme.color.rule },
+  logCheck: { width: 26, height: 26, borderRadius: theme.radius.round, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: theme.color.rule },
+  logTitle: { flex: 1, color: theme.color.ink, fontSize: 16, fontFamily: theme.font.body },
+  logXP: { color: theme.color.muted, fontSize: 14, fontFamily: theme.font.body, fontVariant: ['tabular-nums'] },
+  emptyState: { alignItems: 'flex-start', gap: theme.space.sm, paddingVertical: theme.space.lg },
+  emptyMark: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.round, borderWidth: 1, borderColor: theme.color.rule },
+  emptyTitle: { color: theme.color.ink, fontSize: 21, lineHeight: 30, fontFamily: theme.font.display },
 });

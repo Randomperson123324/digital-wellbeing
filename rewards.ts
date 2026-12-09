@@ -27,19 +27,19 @@ export const icons: { id: IconId; level: number; label: string; icon: FeatherNam
 /** Card colours: background and the text colour that reads on it. */
 export const colors: { id: ColorId; level: number; label: string; background: string; text: string }[] = [
   { id: 'paper', level: 1, label: 'ครีม', background: theme.color.paperLift, text: theme.color.ink },
-  { id: 'lime', level: 1, label: 'เขียว', background: theme.color.accentAlt, text: theme.color.ink },
-  { id: 'pink', level: 2, label: 'ชมพู', background: theme.color.accentDeep, text: theme.color.white },
+  { id: 'lime', level: 1, label: 'เขียว', background: theme.reward.lime, text: theme.color.ink },
+  { id: 'pink', level: 2, label: 'ชมพู', background: theme.reward.pinkDeep, text: theme.color.white },
   { id: 'ink', level: 4, label: 'ดำ', background: theme.color.ink, text: theme.color.white },
-  { id: 'gold', level: 6, label: 'ทอง', background: theme.color.gold, text: theme.color.ink },
+  { id: 'gold', level: 6, label: 'ทอง', background: theme.reward.gold, text: theme.color.ink },
 ];
 
 /** Ring around the avatar; `ring: null` means no frame. */
 export const frames: { id: FrameId; level: number; label: string; ring: string | null }[] = [
   { id: 'none', level: 1, label: 'ไม่มีกรอบ', ring: null },
-  { id: 'white', level: 2, label: 'กรอบขาว', ring: theme.color.white },
-  { id: 'lime', level: 3, label: 'กรอบเขียว', ring: theme.color.accentAlt },
-  { id: 'pink', level: 4, label: 'กรอบชมพู', ring: theme.color.accent },
-  { id: 'gold', level: 5, label: 'กรอบทอง', ring: theme.color.gold },
+  { id: 'white', level: 2, label: 'กรอบขาว', ring: theme.reward.white },
+  { id: 'lime', level: 3, label: 'กรอบเขียว', ring: theme.reward.lime },
+  { id: 'pink', level: 4, label: 'กรอบชมพู', ring: theme.reward.pink },
+  { id: 'gold', level: 5, label: 'กรอบทอง', ring: theme.reward.gold },
 ];
 
 export type BadgeId = 'first_quest' | 'ten_quests' | 'three_kinds' | 'team_five' | 'streak_three' | 'seven_days';

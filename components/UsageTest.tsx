@@ -82,7 +82,7 @@ export function UsageTestScreen({ onBack }: { onBack: () => void }) {
       {access && days.map(({ label, usage }) => (
         <View key={label} style={styles.card}>
           <Text style={styles.cardTitle}>{label}: {minutes(usage.totalMs)} นาที</Text>
-          <Text style={styles.note}>{hhmm(usage.startMs)}–{hhmm(usage.endMs)} · ไม่รวมหน้าโฮม</Text>
+          <Text style={styles.note}>{hhmm(usage.startMs)} ถึง {hhmm(usage.endMs)} ไม่รวมหน้าโฮม</Text>
           {usage.apps.slice(0, 15).map((app) => (
             <Row key={app.packageName} label={app.isHome ? `${app.label} (หน้าโฮม)` : app.label} value={`${minutes(app.ms)} นาที`} />
           ))}
@@ -108,14 +108,14 @@ const styles = StyleSheet.create({
   backText: { color: theme.color.ink, fontSize: 14, fontFamily: theme.font.strong },
   title: { color: theme.color.ink, fontSize: 30, lineHeight: 40, fontFamily: theme.font.display },
   body: { color: theme.color.inkSoft, fontSize: 16, lineHeight: 24, fontFamily: theme.font.body },
-  card: { padding: theme.space.md, gap: theme.space.xs, borderRadius: theme.radius.card, backgroundColor: theme.color.paperLift },
+  card: { padding: theme.space.md, gap: theme.space.xs, borderRadius: theme.radius.card, borderWidth: 1, borderColor: theme.color.cardEdge, backgroundColor: theme.color.paperLift },
   cardTitle: { color: theme.color.ink, fontSize: 18, lineHeight: 28, fontFamily: theme.font.strong },
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: theme.space.sm },
   rowLabel: { flex: 1, color: theme.color.ink, fontSize: 15, lineHeight: 22, fontFamily: theme.font.body },
   rowValue: { color: theme.color.ink, fontSize: 15, lineHeight: 22, fontFamily: theme.font.strong, fontVariant: ['tabular-nums'] },
-  button: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, borderRadius: theme.radius.control, backgroundColor: theme.color.accentDeep },
+  button: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.space.sm, paddingHorizontal: theme.space.lg, borderRadius: theme.radius.control, borderWidth: 1, borderColor: theme.color.ink, backgroundColor: theme.color.ink },
   buttonText: { color: theme.color.white, fontSize: 16, lineHeight: 24, fontFamily: theme.font.strong },
-  secondary: { borderWidth: 1.5, borderColor: theme.color.ink, backgroundColor: theme.color.paperLift },
+  secondary: { backgroundColor: 'transparent' },
   secondaryText: { color: theme.color.ink },
   disabled: { opacity: 0.55 },
   note: { color: theme.color.muted, fontSize: 13, lineHeight: 19, fontFamily: theme.font.body },
