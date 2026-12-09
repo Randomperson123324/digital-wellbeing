@@ -121,6 +121,7 @@ const zenFrom = (value: unknown): Zen | null => {
   const saved = value as Zen | null | undefined;
   return saved && Number.isFinite(saved.endsAt) && (ZEN_MINUTES as readonly unknown[]).includes(saved.minutes) && (saved.mode === 'demo' || saved.mode === 'online') ? saved : null;
 };
+const isPauseLink = (url: string) => /^aetherlink:\/\/+pause(?![a-z])/i.test(url);
 const countFrom = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 const badgeNote = (ids: BadgeId[]) => ids.map((id) => `ได้เหรียญใหม่: ${badges.find((badge) => badge.id === id)!.label}`);
@@ -170,6 +171,7 @@ export default function App() {
   });
   const [data, setData] = useState<StoredState>(DEFAULTS);
   const [ready, setReady] = useState(false);
+  const [linkTick, setLinkTick] = useState(0);
   const [tab, setTab] = useState<Tab>('today');
   const [screen, setScreen] = useState<'tabs' | 'tutorial' | 'onboarding' | 'plan' | 'usage' | 'quest' | 'zen' | 'pause' | 'usageTest' | 'connect'>('tutorial');
   const [selectedInterests, setSelectedInterests] = useState<Interest[]>(['Art', 'Walking']);
@@ -239,6 +241,15 @@ export default function App() {
       })
       .catch(() => setScreen('onboarding'))
       .finally(() => setReady(true));
+  }, []);
+
+  // aetherlink://pause opens the 20-second pause from anywhere: the nudge, the status-bar button and the
+  // Quick Settings tile all use it. A link that arrives before saved data has loaded waits for it.
+  const pendingLink = useRef<string | null>(null);
+  useEffect(() => {
+    Linking.getInitialURL().then((url) => { if (url) pendingLink.current = url; }).catch(() => undefined);
+    const listener = Linking.addEventListener('url', ({ url }) => { pendingLink.current = url; setLinkTick((value) => value + 1); });
+    return () => listener.remove();
   }, []);
 
   useEffect(() => {
@@ -654,6 +665,12 @@ export default function App() {
     setScreen('pause');
   };
 
+  // Someone who opened the pause from a link before setting up goes back to setup, not to empty tabs.
+  const leavePause = () => {
+    setTab('today');
+    setScreen(data.interests.length ? 'tabs' : data.tutorialSeen ? 'onboarding' : 'tutorial');
+  };
+
   // A finished pause is a stop worth counting. Demo mode adds 5 XP on the phone;
   // online XP comes only from the server, which has no rule for pauses yet.
   const finishPause = () => {
@@ -664,6 +681,14 @@ export default function App() {
       xp: current.mode === 'demo' ? current.xp + PAUSE_XP : current.xp,
     }));
   };
+
+  useEffect(() => {
+    const url = pendingLink.current;
+    if (!ready || !url) return;
+    pendingLink.current = null;
+    if (isPauseLink(url)) openPause();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, linkTick]);
 
   const openZen = () => {
     setErrors({});
@@ -924,7 +949,7 @@ export default function App() {
         <PauseScreen
           onFinished={finishPause}
           onQuest={() => openQuest()}
-          onLeave={() => { setTab('today'); setScreen('tabs'); }}
+          onLeave={leavePause}
           reward={online ? undefined : `+${PAUSE_XP} XP`}
           soundOn={data.pauseSound}
           onToggleSound={() => setData((current) => ({ ...current, pauseSound: !current.pauseSound }))}
