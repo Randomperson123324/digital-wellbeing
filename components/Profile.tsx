@@ -342,7 +342,7 @@ const sticker = {
   borderRadius: theme.radius.card,
   borderWidth: 5,
   borderColor: theme.color.white,
-  shadowColor: theme.color.ink,
+  shadowColor: theme.color.rule,
   shadowOffset: theme.shadow.offset,
   shadowOpacity: theme.shadow.opacity,
   shadowRadius: theme.shadow.radius,

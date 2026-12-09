@@ -40,8 +40,8 @@ export const theme = {
     xxl: 48,
   },
   shadow: {
-    offset: { width: 4, height: 5 },
-    opacity: 0.13,
+    offset: { width: 0, height: 4 },
+    opacity: 1,
     radius: 0,
     elevation: 3,
   },
