@@ -1,6 +1,6 @@
 // Levels, profile looks and badges: what XP is for.
 // Total XP never goes down; a higher level unlocks more. Keep in step with supabase/rewards-and-timer.sql.
-import type { Feather } from '@expo/vector-icons';
+import type Feather from '@expo/vector-icons/Feather';
 import { theme } from './theme';
 
 export type FeatherName = keyof typeof Feather.glyphMap;
