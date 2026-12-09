@@ -1,4 +1,5 @@
 import { Feather } from '@expo/vector-icons';
+import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, Vibration, View, type StyleProp, type ViewStyle } from 'react-native';
 import { theme } from '../theme';
@@ -7,6 +8,8 @@ import { theme } from '../theme';
 // Calm on purpose (humane design): cream and ink only, no lime or pink, one slow breathing circle.
 export const PAUSE_SECONDS = 20;
 const BREATH_SECONDS = 4;
+// An original 8-second wave loop (made for this app): it swells for 4 seconds and falls for 4, with the breath.
+const WAVES = require('../assets/sounds/waves.wav');
 
 type PauseScreenProps = {
   /** Called once per finished pause, never for one that was left early. */
@@ -15,9 +18,12 @@ type PauseScreenProps = {
   onLeave: () => void;
   /** What a finished pause earns, shown after it ends. Empty when it earns nothing extra. */
   reward?: string;
+  /** Soft wave sound during the pause. Off unless the player turned it on. */
+  soundOn: boolean;
+  onToggleSound: () => void;
 };
 
-export function PauseScreen({ onFinished, onQuest, onLeave, reward }: PauseScreenProps) {
+export function PauseScreen({ onFinished, onQuest, onLeave, reward, soundOn, onToggleSound }: PauseScreenProps) {
   const [round, setRound] = useState(0);
   const [left, setLeft] = useState(PAUSE_SECONDS);
   const [reduceMotion, setReduceMotion] = useState(false);
@@ -25,6 +31,29 @@ export function PauseScreen({ onFinished, onQuest, onLeave, reward }: PauseScree
   const finishedRef = useRef(onFinished);
   finishedRef.current = onFinished;
   const done = left === 0;
+  const player = useAudioPlayer(WAVES);
+
+  // The phone's silent switch wins (iPhone), and nothing plays once the app is in the background.
+  useEffect(() => {
+    setAudioModeAsync({ playsInSilentMode: false, shouldPlayInBackground: false }).catch(() => undefined);
+  }, []);
+
+  // Waves only while the pause runs, from the start of a breath, and never after it ends.
+  useEffect(() => {
+    try {
+      player.loop = true;
+      player.volume = 0.6;
+      if (soundOn && !done) {
+        player.seekTo(((PAUSE_SECONDS - left) % (BREATH_SECONDS * 2))).catch(() => undefined);
+        player.play();
+      } else {
+        player.pause();
+      }
+    } catch {
+      // No sound is fine: the pause works without it.
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [soundOn, done, round, player]);
 
   useEffect(() => {
     let active = true;
@@ -78,6 +107,11 @@ export function PauseScreen({ onFinished, onQuest, onLeave, reward }: PauseScree
         </Animated.View>
       </View>
 
+      <Tap onPress={onToggleSound} style={styles.soundToggle} label={soundOn ? 'ปิดเสียงคลื่น' : 'เปิดเสียงคลื่น'}>
+        <Feather name={soundOn ? 'volume-2' : 'volume-x'} size={16} color={theme.color.ink} />
+        <Text style={styles.soundText}>เสียงคลื่น {soundOn ? 'เปิด' : 'ปิด'}</Text>
+      </Tap>
+
       <Text style={styles.kicker}>รู้ตัวแล้ว นั่นคือก้าวแรก</Text>
       <Text accessibilityRole="header" style={styles.title}>{done ? 'หยุดได้แล้ว' : 'วางมือถือลง\nแล้วหายใจช้า ๆ'}</Text>
       <Text style={styles.body}>
@@ -126,6 +160,8 @@ const styles = StyleSheet.create({
   stage: { height: 210, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.card, backgroundColor: theme.color.paperAlt },
   circle: { width: 168, height: 168, borderRadius: theme.radius.round, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.color.paperLift, borderWidth: 2, borderColor: theme.color.rule },
   breathWord: { color: theme.color.ink, fontSize: 18, lineHeight: 28, fontFamily: theme.font.strong },
+  soundToggle: { minHeight: 44, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, marginTop: -4, borderRadius: theme.radius.round, borderWidth: 1.5, borderColor: theme.color.rule },
+  soundText: { color: theme.color.ink, fontSize: 13, fontFamily: theme.font.strong },
   kicker: { marginTop: theme.space.xs, color: theme.color.muted, fontSize: 13, lineHeight: 20, fontFamily: theme.font.strong },
   title: { color: theme.color.ink, fontSize: 28, lineHeight: 40, fontFamily: theme.font.display },
   body: { color: theme.color.inkSoft, fontSize: 15, lineHeight: 24, fontFamily: theme.font.body },

@@ -31,7 +31,15 @@
     },
     "plugins": [
       "./modules/usage-stats/app.plugin.js",
-      "expo-notifications"
+      "expo-notifications",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
+        }
+      ]
     ]
   }
 }

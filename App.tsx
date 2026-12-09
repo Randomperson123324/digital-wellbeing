@@ -67,6 +67,8 @@ type StoredState = {
   /** Finished "ช่วยฉันหยุดไถ" pauses: today's resets each day, the total never does. Old installs have none. */
   stopsToday: number;
   stopsTotal: number;
+  /** Wave sound on the pause screen. Off by default. */
+  pauseSound: boolean;
   /** Lifetime counters for badges (demo mode; online asks the server). */
   stats: Stats;
   card: PlayerCard;
@@ -98,6 +100,7 @@ const DEFAULTS: StoredState = {
   zen: null,
   stopsToday: 0,
   stopsTotal: 0,
+  pauseSound: false,
   stats: emptyStats,
   card: defaultCard,
 };
@@ -223,7 +226,7 @@ export default function App() {
         const mode: Mode = saved.mode === 'online' ? 'online' : 'demo';
         const trigger = isTrigger(saved.trigger) ? saved.trigger : '';
         const planQuestId = findQuest(saved.planQuestId)?.id ?? '';
-        setData({ ...DEFAULTS, ...saved, mode, trigger, planQuestId, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0, running: runningFrom(saved.running), zen: zenFrom(saved.zen), stopsToday: currentDay ? countFrom(saved.stopsToday) : 0, stopsTotal: countFrom(saved.stopsTotal), stats: statsFrom(saved.stats), card: cardFrom(saved.card) });
+        setData({ ...DEFAULTS, ...saved, mode, trigger, planQuestId, dateKey: getDateKey(), usage: currentDay ? saved.usage : 0, completed: currentDay ? saved.completed : [], squadXp: currentDay ? saved.squadXp : 0, running: runningFrom(saved.running), zen: zenFrom(saved.zen), stopsToday: currentDay ? countFrom(saved.stopsToday) : 0, stopsTotal: countFrom(saved.stopsTotal), pauseSound: saved.pauseSound === true, stats: statsFrom(saved.stats), card: cardFrom(saved.card) });
         setSelectedInterests(saved.interests?.length ? saved.interests : ['Art', 'Walking']);
         setSelectedTrigger(trigger);
         setGoalInput(String(saved.goal ?? DEFAULTS.goal));
@@ -923,6 +926,8 @@ export default function App() {
           onQuest={() => openQuest()}
           onLeave={() => { setTab('today'); setScreen('tabs'); }}
           reward={online ? undefined : `+${PAUSE_XP} XP`}
+          soundOn={data.pauseSound}
+          onToggleSound={() => setData((current) => ({ ...current, pauseSound: !current.pauseSound }))}
         />
       ) : screen === 'zen' ? (
         <ZenScreen
