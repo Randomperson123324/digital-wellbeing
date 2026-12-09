@@ -2,9 +2,11 @@
 /* Hallmark · pre-emit critique: P4 H4 E3 S4 R4 V4 · weakest: E, screenshot review unavailable; web export bundles cleanly */
 /* Hallmark · copy and controls pass, system kept · web screenshots at 390 and 320 · waive 72 (40px button text spacing): owner asked to keep the look */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Feather } from '@expo/vector-icons';
+import Feather from '@expo/vector-icons/Feather';
 import { useFonts } from 'expo-font';
-import { NotoSansThai_400Regular, NotoSansThai_600SemiBold, NotoSansThai_700Bold } from '@expo-google-fonts/noto-sans-thai';
+import { NotoSansThai_400Regular } from '@expo-google-fonts/noto-sans-thai/400Regular';
+import { NotoSansThai_600SemiBold } from '@expo-google-fonts/noto-sans-thai/600SemiBold';
+import { NotoSansThai_700Bold } from '@expo-google-fonts/noto-sans-thai/700Bold';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AccessibilityInfo,
@@ -22,6 +24,10 @@ import {
   TextInput,
   Platform,
   View,
+  type PressableProps,
+  type StyleProp,
+  type TextInputProps,
+  type ViewStyle,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { interests, interestLabels, theme, type Interest } from './theme';
@@ -153,7 +159,6 @@ export default function App() {
   const startingRef = useRef(false);
   const finishingRef = useRef(false);
   const [fromRandom, setFromRandom] = useState(false);
-  const [, setTick] = useState(0);
   const [members, setMembers] = useState<Member[] | null>(null);
   const [serverBadges, setServerBadges] = useState<BadgeId[] | null>(null);
   const serverBadgesRef = useRef(serverBadges);
@@ -165,7 +170,6 @@ export default function App() {
   const [minutesInput, setMinutesInput] = useState(String(DEFAULTS.usage));
   const [goalInput, setGoalInput] = useState(String(DEFAULTS.goal));
   const [appInput, setAppInput] = useState('โซเชียล');
-  const [focusedField, setFocusedField] = useState<string | null>(null);
   const [squadDraft, setSquadDraft] = useState('');
   const [sampleSquad, setSampleSquad] = useState(true);
   const [viewedQuest, setViewedQuest] = useState<Quest | null>(null);
@@ -285,14 +289,6 @@ export default function App() {
   // The time left is always worked out from the clock, so it stays right after a lock or a reload.
   const running = data.running && data.running.mode === data.mode ? data.running : null;
   const runningQuest = running ? findQuest(running.questId) : undefined;
-  const secondsLeft = running ? Math.max(0, Math.ceil((running.endsAt - Date.now()) / 1000)) : 0;
-  useEffect(() => {
-    if (!running) return;
-    const redraw = () => setTick((value) => value + 1);
-    const timer = setInterval(redraw, 1000);
-    const watcher = AppState.addEventListener('change', (state) => { if (state === 'active') redraw(); });
-    return () => { clearInterval(timer); watcher.remove(); };
-  }, [running?.endsAt]);
 
   const earned = online && serverBadges ? serverBadges : earnedBadges(data.stats);
   const myMember: Member = { ...data.card, shownBadges: data.card.shownBadges.filter((id) => earned.includes(id)), level: levelFor(data.xp), isMe: true };
@@ -792,17 +788,17 @@ export default function App() {
           <Text style={styles.body}>ดูเวลาในมือถือแล้วมากรอกเอง แอปยังดูเวลาเล่นโซเชียลให้เองไม่ได้</Text>
           <View style={styles.fieldGroup}>
             <Text style={styles.fieldLabel}>วันนี้เล่นไปกี่นาที</Text>
-            <TextInput accessibilityLabel="วันนี้เล่นไปกี่นาที" value={minutesInput} onChangeText={(value) => { setErrors({}); setMinutesInput(value); }} style={[styles.input, focusedField === 'minutes' && styles.inputFocused]} onFocus={() => setFocusedField('minutes')} onBlur={() => setFocusedField(null)} keyboardType="number-pad" maxLength={4} selectTextOnFocus returnKeyType="done" />
+            <Field accessibilityLabel="วันนี้เล่นไปกี่นาที" value={minutesInput} onChangeText={(value) => { setErrors({}); setMinutesInput(value); }} keyboardType="number-pad" maxLength={4} selectTextOnFocus returnKeyType="done" />
             <FieldError message={errors.minutes} />
           </View>
           <View style={styles.fieldGroup}>
             <Text style={styles.fieldLabel}>ตั้งไว้วันละไม่เกินกี่นาที</Text>
-            <TextInput accessibilityLabel="ตั้งไว้วันละไม่เกินกี่นาที" value={goalInput} onChangeText={(value) => { setErrors({}); setGoalInput(value); }} style={[styles.input, focusedField === 'goal' && styles.inputFocused]} onFocus={() => setFocusedField('goal')} onBlur={() => setFocusedField(null)} keyboardType="number-pad" maxLength={4} selectTextOnFocus returnKeyType="done" />
+            <Field accessibilityLabel="ตั้งไว้วันละไม่เกินกี่นาที" value={goalInput} onChangeText={(value) => { setErrors({}); setGoalInput(value); }} keyboardType="number-pad" maxLength={4} selectTextOnFocus returnKeyType="done" />
             <FieldError message={errors.goal} />
           </View>
           <View style={styles.fieldGroup}>
             <Text style={styles.fieldLabel}>เล่นแอปอะไร</Text>
-            <TextInput accessibilityLabel="เล่นแอปอะไร" value={appInput} onChangeText={setAppInput} style={[styles.input, focusedField === 'app' && styles.inputFocused]} onFocus={() => setFocusedField('app')} onBlur={() => setFocusedField(null)} placeholder="โซเชียล" placeholderTextColor={theme.color.muted} maxLength={32} returnKeyType="done" />
+            <Field accessibilityLabel="เล่นแอปอะไร" value={appInput} onChangeText={setAppInput} placeholder="โซเชียล" placeholderTextColor={theme.color.muted} maxLength={32} returnKeyType="done" />
           </View>
           <View style={styles.noteBand}>
             <Feather name="info" size={17} color={theme.color.ink} />
@@ -815,10 +811,7 @@ export default function App() {
           <BackButton label="กลับหน้าเดิม" onPress={leaveQuest} />
           <Text style={styles.screenTitle}>{viewedQuest.title}</Text>
           <Text style={styles.body}>{viewedQuest.description}</Text>
-          <View style={styles.questHero}>
-            <Text style={styles.questNumber}>{running?.questId === viewedQuest.id ? clock(secondsLeft) : viewedQuest.duration}</Text>
-            <Text style={styles.questNumberLabel}>{running?.questId !== viewedQuest.id ? 'นาทีพักจอ' : secondsLeft > 0 ? 'เวลาที่เหลือ' : 'ครบเวลาแล้ว'}</Text>
-          </View>
+          {running?.questId === viewedQuest.id ? <RunningHero endsAt={running.endsAt} /> : <QuestHero number={viewedQuest.duration} label="นาทีพักจอ" />}
           <View style={styles.infoCard}>
             {running?.questId !== viewedQuest.id && (
               <View style={styles.infoRow}>
@@ -837,11 +830,7 @@ export default function App() {
           </View>
           <FieldError message={errors.quest} />
           {running?.questId === viewedQuest.id ? (
-            <>
-              <Text accessibilityLiveRegion="polite" style={styles.demoNote}>{secondsLeft > 0 ? 'วางมือถือได้เลย ปิดจอหรือออกจากหน้านี้ เวลาก็ยังนับต่อ' : 'กดปุ่มข้างล่างเพื่อรับ XP'}</Text>
-              <Button key="done" label="ทำเสร็จแล้ว" icon="check-circle" onPress={completeQuest} disabled={secondsLeft > 0 || finishing} />
-              <Button key="cancel" label="เลิกก่อน" icon="x" variant="secondary" onPress={cancelQuest} disabled={finishing} />
-            </>
+            <RunningControls endsAt={running.endsAt} finishing={finishing} onDone={completeQuest} onCancel={cancelQuest} />
           ) : running && runningQuest ? (
             <>
               <View style={styles.noteBand}>
@@ -875,25 +864,21 @@ export default function App() {
                 )}
 
                 {running && runningQuest ? (
-                  <View style={[styles.questCard, styles.runningCard]}>
-                    <View style={styles.questCardTop}><View style={styles.questMark}><Feather name="clock" size={21} color={theme.color.ink} /></View><Text style={styles.questDuration}>{secondsLeft > 0 ? `เหลือ ${clock(secondsLeft)}` : 'ครบเวลาแล้ว'}</Text></View>
-                    <Text style={styles.questCardTitle}>กำลังทำ: {runningQuest.title}</Text>
-                    <Button label="กลับไปที่ภารกิจ" icon="arrow-right" onPress={() => openQuest(runningQuest)} />
-                  </View>
+                  <RunningToday title={runningQuest.title} endsAt={running.endsAt} onOpen={() => openQuest(runningQuest)} />
                 ) : (
                   <>
-                <View style={styles.sectionHeader}><Text style={[styles.sectionTitle, styles.flexShrink]}>{overGoal ? 'ถึงเวลาพักแล้ว' : 'ภารกิจสำหรับคุณ'}</Text><Text style={styles.interestTag}>{interestLabels[quest.interest]}</Text></View>
-                <Pressable accessibilityRole="button" accessibilityLabel={todayPlan ? `ดูภารกิจ ${quest.title} ${todayPlan}` : `ดูภารกิจ ${quest.title}`}onFocus={() => setFocusedField('quest')} onBlur={() => setFocusedField(null)} onPress={() => openQuest()} style={({ pressed }) => [styles.questCard, pressed && styles.pressed, focusedField === 'quest' && styles.focused]}>
-                  <View style={styles.questCardTop}><Text style={styles.questDuration}>{quest.duration} นาที</Text></View>
-                  {todayPlan !== '' && <Text style={styles.planText}>{todayPlan}</Text>}
-                  {todayPlan === '' && <Text style={styles.questCardTitle}>{quest.title}</Text>}
-                  <Text style={styles.questCardBody}>{quest.description}</Text>
-                  <View style={styles.questCardBottom}><Text style={styles.xpText}>+{quest.xp + squadBonus} XP</Text><View style={styles.cardAction}><Text style={styles.cardActionText}>ดูภารกิจ</Text><Feather name="chevron-right" size={16} color={theme.color.white} /></View></View>
-                </Pressable>
-                <View style={styles.buttonRow}>
-                  <View style={styles.rowItem}><Button label={todayPlan ? 'เปลี่ยนแผน' : 'ตั้งแผนพักจอ'} icon={todayPlan ? 'repeat' : 'flag'} variant="secondary" onPress={openPlan} /></View>
-                  <View style={styles.rowItem}><Button label="สุ่มภารกิจ" icon="shuffle" variant="secondary" onPress={() => openRandomQuest(quest.id)} /></View>
-                </View>
+                    <View style={styles.sectionHeader}><Text style={[styles.sectionTitle, styles.flexShrink]}>{overGoal ? 'ถึงเวลาพักแล้ว' : 'ภารกิจสำหรับคุณ'}</Text><Text style={styles.interestTag}>{interestLabels[quest.interest]}</Text></View>
+                    <FocusPressable accessibilityRole="button" accessibilityLabel={todayPlan ? `ดูภารกิจ ${quest.title} ${todayPlan}` : `ดูภารกิจ ${quest.title}`} onPress={() => openQuest()} style={styles.questCard}>
+                      <View style={styles.questCardTop}><Text style={styles.questDuration}>{quest.duration} นาที</Text></View>
+                      {todayPlan !== '' && <Text style={styles.planText}>{todayPlan}</Text>}
+                      {todayPlan === '' && <Text style={styles.questCardTitle}>{quest.title}</Text>}
+                      <Text style={styles.questCardBody}>{quest.description}</Text>
+                      <View style={styles.questCardBottom}><Text style={styles.xpText}>+{quest.xp + squadBonus} XP</Text><View style={styles.cardAction}><Text style={styles.cardActionText}>ดูภารกิจ</Text><Feather name="chevron-right" size={16} color={theme.color.white} /></View></View>
+                    </FocusPressable>
+                    <View style={styles.buttonRow}>
+                      <View style={styles.rowItem}><Button label={todayPlan ? 'เปลี่ยนแผน' : 'ตั้งแผนพักจอ'} icon={todayPlan ? 'repeat' : 'flag'} variant="secondary" onPress={openPlan} /></View>
+                      <View style={styles.rowItem}><Button label="สุ่มภารกิจ" icon="shuffle" variant="secondary" onPress={() => openRandomQuest(quest.id)} /></View>
+                    </View>
                   </>
                 )}
 
@@ -923,10 +908,10 @@ export default function App() {
                   </View>
                 </View>
 
-                <Pressable accessibilityRole="button" onFocus={() => setFocusedField('teaser')} onBlur={() => setFocusedField(null)} onPress={() => setTab('squad')} style={({ pressed }) => [styles.squadTeaser, pressed && styles.pressed, focusedField === 'teaser' && styles.focused]}>
+                <FocusPressable accessibilityRole="button" onPress={() => setTab('squad')} style={styles.squadTeaser}>
                   <View style={styles.questMark}><Feather name="users" size={20} color={theme.color.ink} /></View>
                   <View style={styles.flexOne}><Text style={styles.teaserTitle}>{data.squadName ? 'ดูทีมของคุณ' : 'สร้างทีม'}</Text><Text style={styles.teaserBody}>ชวนเพื่อนมาทำภารกิจด้วยกัน</Text></View><Feather name="chevron-right" size={18} color={theme.color.inkSoft} />
-                </Pressable>
+                </FocusPressable>
               </>
             )}
 
@@ -936,7 +921,7 @@ export default function App() {
                 {!data.squadName && (
                   <View style={styles.fieldGroup}>
                     <Text style={styles.fieldLabel}>ชื่อทีม</Text>
-                    <TextInput accessibilityLabel="ชื่อทีม" style={[styles.input, focusedField === 'squad' && styles.inputFocused]} onFocus={() => setFocusedField('squad')} onBlur={() => setFocusedField(null)} value={squadDraft} onChangeText={(value) => { setErrors({}); setSquadDraft(value); }} onSubmitEditing={createSquad} placeholder="ตั้งชื่อทีม" placeholderTextColor={theme.color.muted} maxLength={32} returnKeyType="done" />
+                    <Field accessibilityLabel="ชื่อทีม" value={squadDraft} onChangeText={(value) => { setErrors({}); setSquadDraft(value); }} onSubmitEditing={createSquad} placeholder="ตั้งชื่อทีม" placeholderTextColor={theme.color.muted} maxLength={32} returnKeyType="done" />
                     <FieldError message={errors.squad} />
                     <Button label="สร้างทีม" icon="users" onPress={createSquad} disabled={squadBusy} />
                     <Text style={styles.helper}>{online ? 'สร้างทีมแล้วจะได้รหัสไว้ชวนเพื่อน' : 'แอปนี้ยังเป็นแบบทดลอง ข้อมูลทีมเก็บไว้ในเครื่องนี้'}</Text>
@@ -945,7 +930,7 @@ export default function App() {
                 {online && !data.squadName && (
                   <View style={[styles.fieldGroup, styles.joinBox]}>
                     <Text style={styles.fieldLabel}>มีรหัสจากเพื่อนไหม</Text>
-                    <TextInput accessibilityLabel="มีรหัสจากเพื่อนไหม" style={[styles.input, focusedField === 'join' && styles.inputFocused]} onFocus={() => setFocusedField('join')} onBlur={() => setFocusedField(null)} value={joinDraft} onChangeText={(value) => { setErrors({}); setJoinDraft(value); }} onSubmitEditing={joinSquad} placeholder="AETHER-XXXXXX" placeholderTextColor={theme.color.muted} autoCapitalize="characters" autoCorrect={false} maxLength={20} returnKeyType="done" />
+                    <Field accessibilityLabel="มีรหัสจากเพื่อนไหม" value={joinDraft} onChangeText={(value) => { setErrors({}); setJoinDraft(value); }} onSubmitEditing={joinSquad} placeholder="AETHER-XXXXXX" placeholderTextColor={theme.color.muted} autoCapitalize="characters" autoCorrect={false} maxLength={20} returnKeyType="done" />
                     <FieldError message={errors.join} />
                     <Button label="เข้าร่วมทีม" icon="log-in" variant="secondary" onPress={joinSquad} disabled={squadBusy} />
                   </View>
@@ -960,7 +945,7 @@ export default function App() {
                   <Text style={styles.cardLabel}>ภารกิจของทีม</Text>
                   <Text style={styles.squadQuestTitle}>{recommended.title}</Text>
                   <Text style={styles.teaserBody}>ทำด้วยกัน แล้วเก็บ XP เข้าทีม</Text>
-                  <Button label="ดูภารกิจนี้" icon="arrow-right" onPress={() => openQuest(recommended)}variant={data.squadName ? 'primary' : 'secondary'} />
+                  <Button label="ดูภารกิจนี้" icon="arrow-right" onPress={() => openQuest(recommended)} variant={data.squadName ? 'primary' : 'secondary'} />
                   {Boolean(data.inviteCode) && (
                     <>
                       <View style={styles.squadRule} />
@@ -1026,7 +1011,53 @@ export default function App() {
       )}
       </SafeAreaView>
     </SafeAreaProvider>
-  );  
+  );
+}
+
+/** Seconds left until `endsAt`, redrawn once a second by the component that calls it, not by App. */
+function useSecondsLeft(endsAt: number) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const redraw = () => setTick((value) => value + 1);
+    const timer = setInterval(() => {
+      redraw();
+      if (Date.now() >= endsAt) clearInterval(timer);
+    }, 1000);
+    const watcher = AppState.addEventListener('change', (state) => { if (state === 'active') redraw(); });
+    return () => { clearInterval(timer); watcher.remove(); };
+  }, [endsAt]);
+  return Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+}
+
+function RunningHero({ endsAt }: { endsAt: number }) {
+  const secondsLeft = useSecondsLeft(endsAt);
+  return <QuestHero number={clock(secondsLeft)} label={secondsLeft > 0 ? 'เวลาที่เหลือ' : 'ครบเวลาแล้ว'} />;
+}
+
+function QuestHero({ number, label }: { number: number | string; label: string }) {
+  return <View style={styles.questHero}><Text style={styles.questNumber}>{number}</Text><Text style={styles.questNumberLabel}>{label}</Text></View>;
+}
+
+function RunningControls({ endsAt, finishing, onDone, onCancel }: { endsAt: number; finishing: boolean; onDone: () => void; onCancel: () => void }) {
+  const secondsLeft = useSecondsLeft(endsAt);
+  return (
+    <>
+      <Text accessibilityLiveRegion="polite" style={styles.demoNote}>{secondsLeft > 0 ? 'วางมือถือได้เลย ปิดจอหรือออกจากหน้านี้ เวลาก็ยังนับต่อ' : 'กดปุ่มข้างล่างเพื่อรับ XP'}</Text>
+      <Button key="done" label="ทำเสร็จแล้ว" icon="check-circle" onPress={onDone} disabled={secondsLeft > 0 || finishing} />
+      <Button key="cancel" label="เลิกก่อน" icon="x" variant="secondary" onPress={onCancel} disabled={finishing} />
+    </>
+  );
+}
+
+function RunningToday({ title, endsAt, onOpen }: { title: string; endsAt: number; onOpen: () => void }) {
+  const secondsLeft = useSecondsLeft(endsAt);
+  return (
+    <View style={[styles.questCard, styles.runningCard]}>
+      <View style={styles.questCardTop}><View style={styles.questMark}><Feather name="clock" size={21} color={theme.color.ink} /></View><Text style={styles.questDuration}>{secondsLeft > 0 ? `เหลือ ${clock(secondsLeft)}` : 'ครบเวลาแล้ว'}</Text></View>
+      <Text style={styles.questCardTitle}>กำลังทำ: {title}</Text>
+      <Button label="กลับไปที่ภารกิจ" icon="arrow-right" onPress={onOpen} />
+    </View>
+  );
 }
 
 function PageTransition({ from: fromProp, children }: { from: number; children: ReactNode }) {
@@ -1057,6 +1088,16 @@ function PageHeader({ title, body }: { title: string; body: string }) {
   return <View style={styles.pageHeader}><Text style={styles.screenTitle}>{title}</Text><Text style={styles.body}>{body}</Text></View>;
 }
 
+function Field(props: TextInputProps) {
+  const [focused, setFocused] = useState(false);
+  return <TextInput {...props} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} style={[styles.input, focused && styles.inputFocused]} />;
+}
+
+function FocusPressable({ style, ...props }: Omit<PressableProps, 'style'> & { style: StyleProp<ViewStyle> }) {
+  const [focused, setFocused] = useState(false);
+  return <Pressable {...props} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} style={({ pressed }) => [style, pressed && styles.pressed, focused && styles.focused]} />;
+}
+
 function FieldError({ message }: { message?: string }) {
   return message ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.fieldError}>{message}</Text> : null;
 }
@@ -1072,7 +1113,7 @@ function PlanCard({ sentence, onPress }: { sentence: string; onPress: () => void
 
 function ChoiceChip({ label, selected, onPress, radio = false }: { label: string; selected: boolean; onPress: () => void; radio?: boolean }) {
   const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole={radio ? 'radio' : 'checkbox'}accessibilityState={{ checked: selected }} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.choiceChip, selected && styles.choiceChipSelected, pressed && styles.pressed, focused && styles.focused]}><Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>{label}</Text>{selected && <Feather name="check" size={15} color={theme.color.white} />}</Pressable>;
+  return <Pressable accessibilityRole={radio ? 'radio' : 'checkbox'} accessibilityState={{ checked: selected }} aria-checked={selected} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.choiceChip, selected && styles.choiceChipSelected, pressed && styles.pressed, focused && styles.focused]}><Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>{label}</Text>{selected && <Feather name="check" size={15} color={theme.color.white} />}</Pressable>;
 }
 
 function Button({ label, icon, onPress, compact = false, disabled = false, variant = 'primary' }: { label: string; icon: keyof typeof Feather.glyphMap; onPress: () => void; compact?: boolean; disabled?: boolean; variant?: 'primary' | 'secondary' }) {
@@ -1092,7 +1133,7 @@ function TextButton({ label, icon, onPress }: { label: string; icon: keyof typeo
 
 function TabButton({ label, icon, selected, onPress }: { label: string; icon: keyof typeof Feather.glyphMap; selected: boolean; onPress: () => void }) {
   const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole="tab" accessibilityState={{ selected }} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.tabItem, selected && styles.tabItemSelected, pressed && styles.pressed, focused && styles.tabFocused]}><Feather name={icon} size={19} color={selected ? theme.color.ink : theme.color.muted} /><Text style={[styles.tabLabel, selected && styles.tabLabelSelected]}>{label}</Text></Pressable>;
+  return <Pressable accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onPress={onPress} style={({ pressed }) => [styles.tabItem, selected && styles.tabItemSelected, pressed && styles.pressed, focused && styles.tabFocused]}><Feather name={icon} size={19} color={selected ? theme.color.ink : theme.color.muted} /><Text style={[styles.tabLabel, selected && styles.tabLabelSelected]}>{label}</Text></Pressable>;
 }
 
 const styles = StyleSheet.create({

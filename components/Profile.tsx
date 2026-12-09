@@ -1,4 +1,4 @@
-import { Feather } from '@expo/vector-icons';
+import Feather from '@expo/vector-icons/Feather';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, type AccessibilityState, type StyleProp, type ViewStyle } from 'react-native';
 import { badges, colors, frames, icons, levelFor, levelXp, nextUnlock, type BadgeId, type Look, type Member, type PlayerCard } from '../rewards';
@@ -354,7 +354,6 @@ const styles = StyleSheet.create({
   sticker,
   panel: { ...sticker, padding: theme.space.md, backgroundColor: theme.color.paperLift, gap: theme.space.sm },
   levelTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.sm },
-  levelTitle: { color: theme.color.ink, fontSize: 21, lineHeight: 29, fontFamily: theme.font.display },
   xpTotal: { color: theme.color.accentDeep, fontSize: 30, lineHeight: 40, fontFamily: theme.font.display, fontVariant: ['tabular-nums'] },
   track: { height: 12, borderRadius: 8, backgroundColor: theme.color.paperAlt, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 8, backgroundColor: theme.color.accent },
