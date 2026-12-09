@@ -5,6 +5,11 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "experiments": {
+      "inlineModules": {
+        "watchedDirectories": ["app"]
+      }
+    },
     "splash": {
       "backgroundColor": "#f5efe3"
     },

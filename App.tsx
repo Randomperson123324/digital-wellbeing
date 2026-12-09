@@ -33,6 +33,7 @@ import * as sync from './lib/sync';
 import { MemberCard, ProfileSection } from './components/Profile';
 import { ZenScreen, ZEN_MINUTES, type ZenMinutes } from './components/Zen';
 import { UsageTestScreen } from './components/UsageTest';
+import { LockTest, lockTestOn } from './components/LockTest';
 import { addToStats, badges, cardFrom, defaultCard, earnedBadges, emptyStats, isBadgeId, levelFor, statsFrom, type BadgeId, type Member, type PlayerCard, type Stats } from './rewards';
 
 type Tab = 'today' | 'squad' | 'progress';
@@ -1115,6 +1116,7 @@ export default function App() {
                   <Button label={online ? 'เปลี่ยนเป็นโหมดตัวอย่าง' : 'เปลี่ยนเป็นออนไลน์'} icon={online ? 'smartphone' : 'wifi'} variant="secondary" onPress={online ? switchToDemo : switchToOnline} />
                 </View>
                 {TEST_BUILD && Platform.OS === 'android' && <TextButton label="ทดสอบเวลาเล่น (เฉพาะแอปทดสอบ)" icon="tool" onPress={() => setScreen('usageTest')} />}
+                {lockTestOn && <LockTest />}
               </>
             )}
           </ScrollView>
