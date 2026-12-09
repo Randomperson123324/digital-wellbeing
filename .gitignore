@@ -7,5 +7,8 @@ web-build/
 .env.*
 !.env.example
 android/
+# The generated android/ folder is ignored, but local native modules keep their own android source.
+!/modules/*/android/
+/modules/*/android/build/
 ios/
 .hallmark/

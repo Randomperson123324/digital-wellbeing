@@ -15,6 +15,10 @@ A quest is timed for real: **ทำเสร็จแล้ว** unlocks only wh
 
 Online, the server checks the timer and the unlocks. The database part is [`supabase/rewards-and-timer.sql`](supabase/rewards-and-timer.sql): run it once, after `plan-and-friends.sql`. Deploy this version of the app first: it also works with the old database, while older builds cannot record a finished quest once the SQL has run.
 
+## Android screen time
+
+On Android 7 and newer, the built APK can read today's phone use by itself. On the usage page, tap **เปิดหน้าตั้งค่า** and turn on AETHER LINK under Settings > Usage access (สิทธิ์การเข้าถึงการใช้งาน). The app then shows today's total and the top apps, fills in the form, and in online mode keeps today's minutes up to date (uploaded at most once every 5 minutes; demo mode never changes or uploads anything). Typing the number yourself still works. Android 10 and newer is more accurate, because it counts the time an app is on screen from its open and close events. This is the local Expo module in [`modules/screen-time`](modules/screen-time); it needs the built APK. iOS, web and Expo Go have no such module, so they keep typing the minutes by hand.
+
 ## Run on Windows
 
 1. Install Node.js LTS and Git, then install dependencies from this folder:
